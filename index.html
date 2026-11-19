@@ -222,6 +222,17 @@ table.t td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:no
 .chart .bar.ok{fill:var(--good)}
 .chart .bar.over{fill:var(--warn)}
 
+/* backup / report / measurements / photos / scanner */
+.ba{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.ba figure{margin:0}
+.ba img,.ph img{width:100%;aspect-ratio:3/4;object-fit:cover;border-radius:10px;display:block;background:var(--surface-2)}
+.ba figcaption{font-size:12px;color:var(--muted);margin-top:4px}
+.phgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.ph{position:relative}
+.ph span{position:absolute;left:4px;bottom:4px;font-size:11px;background:rgba(0,0,0,.6);color:#fff;padding:1px 6px;border-radius:6px}
+.ph .icon-btn{position:absolute;top:3px;right:3px;width:30px;height:30px;background:rgba(0,0,0,.55);color:#fff}
+.scanv{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:12px;background:#000}
+
 #toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(140px + env(safe-area-inset-bottom,0px));z-index:30;background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:12px;font-weight:600;font-size:14px;max-width:calc(100% - 32px);text-align:center;transition:opacity .2s;pointer-events:none}
 #toast[hidden]{display:none!important}
 textarea.in{min-height:120px;font-family:ui-monospace,Consolas,monospace;font-size:12px}
@@ -442,11 +453,11 @@ const tonFmt=kg=>kg>=1000?fmt(kg/1000,1)+' т':Math.round(kg)+' кг';
 
 /* ---------- состояние ---------- */
 const S={profile:null,workouts:[],view:'today',draft:null,progEx:null,showAll:false,sync:'local',
-  food:[],fdate:null,fsheet:null,sheet:null,confirm:null,timer:null,ai:{text:'',busy:false,err:'',note:''},sample:null,downloads:null,io:null};
+  food:[],days:{},photos:[],repW:null,measK:'waist',fdate:null,fsheet:null,sheet:null,confirm:null,timer:null,ai:{text:'',busy:false,err:'',note:''},sample:null,downloads:null,io:null};
 const LS='zhj.v1',LSD='zhj.draft',LSV='zhj.view';
 const lsGet=k=>{try{return JSON.parse(localStorage.getItem(k)||'null')}catch{return null}};
 const lsSet=(k,v)=>{try{v==null?localStorage.removeItem(k):localStorage.setItem(k,JSON.stringify(v))}catch{}};
-const mirror=()=>lsSet(LS,{profile:S.profile,workouts:S.workouts,food:S.food,deleted:S.deleted||[]});
+const mirror=()=>lsSet(LS,{profile:S.profile,workouts:S.workouts,food:S.food,days:S.days,deleted:S.deleted||[]});
 const saveDraft=()=>lsSet(LSD,S.draft);
 const sortW=()=>S.workouts.sort((a,b)=>b.date.localeCompare(a.date)||String(b.id).localeCompare(String(a.id)));
 
@@ -469,13 +480,13 @@ const metricUnit=ex=>ex?.bw?(ex.u||'повт.'):'кг';
 /* ---------- хранилище: только это устройство, перенос — файлом ---------- */
 S.deleted=[];
 function put(){mirror()}
-function del(id){if(/^[wf]-/.test(String(id))&&!S.deleted.includes(id))S.deleted.push(id);mirror()}
+function del(id){if(/^[wfp]-/.test(String(id))&&!S.deleted.includes(id))S.deleted.push(id);mirror()}
 const saveProfile=()=>mirror();
 function initLocal(){
   S.sync='local';renderStatus();
   if('serviceWorker' in navigator&&location.protocol.startsWith('http'))navigator.serviceWorker.register('sw.js').catch(()=>{});
 }
-function exportJSON(){return JSON.stringify({app:'trenirovki',v:2,exported:new Date().toISOString(),profile:S.profile,workouts:S.workouts,food:S.food,deleted:S.deleted})}
+function exportJSON(){return JSON.stringify({app:'trenirovki',v:2,exported:new Date().toISOString(),profile:S.profile,workouts:S.workouts,food:S.food,days:S.days,photos:S.photos,deleted:S.deleted})}
 const exportName=()=>`trenirovki-${today()}.json`;
 function markExported(){lsSet('zhj.lastExport',today())}
 function importData(text){
@@ -489,7 +500,8 @@ function importData(text){
       p.custom=(p.custom||[]).concat((d.profile.custom||[]).filter(c=>c&&!have.has(c.id)));
       const hf=new Set((p.foods||[]).map(c=>c.id));p.foods=(p.foods||[]).concat((d.profile.foods||[]).filter(c=>c&&!hf.has(c.id)));
       const wm={};for(const x of (d.profile.weights||[]).concat(p.weights||[]))if(x&&x.d)wm[x.d]=x;
-      p.weights=Object.values(wm).sort((a,b)=>a.d.localeCompare(b.d));if(p.weights.length)p.w=p.weights.at(-1).kg;}
+      p.weights=Object.values(wm).sort((a,b)=>a.d.localeCompare(b.d));if(p.weights.length)p.w=p.weights.at(-1).kg;
+      const mm={};for(const x of (d.profile.meas||[]).concat(p.meas||[]))if(x&&x.d)mm[x.d]=Object.assign(mm[x.d]||{},x);p.meas=Object.values(mm).sort((a,b)=>a.d.localeCompare(b.d));}
   }
   // удалённые на другом устройстве тренировки удаляем и здесь
   const delSet=new Set(S.deleted.concat(Array.isArray(d.deleted)?d.deleted:[]));S.deleted=[...delSet];
@@ -499,9 +511,12 @@ function importData(text){
     if(i<0){S.workouts.push(w);added++}else if(JSON.stringify(S.workouts[i])!==JSON.stringify(w)){S.workouts[i]=w;updated++}}
   let fadd=0;for(const e of (Array.isArray(d.food)?d.food:[])){if(!e?.id||!e.d||delSet.has(e.id))continue;const i=S.food.findIndex(x=>x.id===e.id);if(i<0){S.food.push(e);fadd++}else S.food[i]=e}
   const fb=S.food.length;S.food=S.food.filter(e=>!delSet.has(e.id));
+  if(d.days&&typeof d.days==='object')for(const[k,v]of Object.entries(d.days)){const cur=S.days[k];if(v&&typeof v==='object'&&(!cur||num(v.u)>num(cur.u)))S.days[k]=v}
+  let padd=0;if(Array.isArray(d.photos))for(const ph of d.photos){if(!ph?.id||!ph.d||delSet.has(ph.id)||!String(ph.data||'').startsWith('data:image/')||S.photos.some(x=>x.id===ph.id))continue;S.photos.push(ph);padd++;IDB.put(ph).catch(()=>{})}
+  for(const ph of S.photos.filter(x=>delSet.has(x.id)))IDB.del(ph.id).catch(()=>{});S.photos=S.photos.filter(x=>!delSet.has(x.id));sortPh();
   const before=S.workouts.length;S.workouts=S.workouts.filter(w=>!delSet.has(w.id));const removed=before-S.workouts.length+fb-S.food.length;
   sortW();mirror();S.io=null;
-  toast(`Загружено: тренировок новых ${added}${fadd?`, записей еды ${fadd}`:''}${updated?`, обновлено ${updated}`:''}${removed?`, удалено ${removed}`:''}`);render();
+  toast(`Загружено: тренировок новых ${added}${fadd?`, записей еды ${fadd}`:''}${padd?`, фото ${padd}`:''}${updated?`, обновлено ${updated}`:''}${removed?`, удалено ${removed}`:''}`);render();
 }
 
 async function initCloud(){
@@ -627,6 +642,11 @@ function buildTips(){
     if(p.goal==='fat'&&perW<-num(p.w)*0.01)add('food','Худеешь слишком быстро',`${fmt(perW,2)} кг в неделю — больше 1% веса. Так уходят и мышцы: добавь 150–200 ккал и держи белок.`);}}
   if(num(p.age)>=40)add('recovery','Разминка дольше','После 40 сухожилия восстанавливаются медленнее: 8–10 минут разминки и 2–3 разминочных подхода перед первым базовым упражнением.');
   add('recovery','Сон и отдых','7–9 часов сна дают больше, чем любая добавка. Между тяжёлыми подходами базовых упражнений отдыхай 2–3 минуты, в изоляции — 60–90 секунд.');
+  const rec=W.filter(w=>daysAgo(w.date)<14),l3=rec.slice(0,3),hv=l3.filter(w=>w.feel===3).length;
+  if(hv>=2)add('recovery','Тренировки идут тяжело',`${hv} из последних ${l3.length} тренировок ты отметил как тяжёлые. Проверь сон (7–9 часов) и калории; если так и дальше — сделай разгрузочную неделю: те же веса, вдвое меньше подходов.`);
+  else if(l3.length>=2&&l3.filter(w=>w.feel===1).length>=2)add('progress','Идёт легко — прибавляй','Последние тренировки ты отметил как лёгкие. Прибавь 2,5–5 кг в базовых упражнениях или добавь по подходу.');
+  const pain=rec.find(w=>/бол|травм|тянет|ноет|хруст|потянул/i.test(w.note||''));
+  if(pain)add('recovery','Ты отмечал боль',`«${pain.note}» (${dShort(pain.date)}). Не работай через боль: сними 30–50% веса в упражнениях, где болит, или замени их. Если не проходит 1–2 недели — к врачу.`);
   const order={add:0,remove:1,progress:2,food:3,recovery:4,info:5};return T.sort((a,b)=>order[a.k]-order[b.k]);
 }
 const TIPK={add:'Добавить',remove:'Убрать',progress:'Прогрессия',food:'Питание',recovery:'Восстановление',info:'На заметку'};
@@ -689,6 +709,7 @@ function render(){
   ${S.timer?timerView():''}
   <nav class="tabs" aria-label="Разделы"><div class="in-n">${[['today','Тренировка'],['food','Питание'],['progress','Прогресс'],['tips','Советы'],['profile','Профиль']].map(([k,n])=>`<button data-a="tab" data-v="${k}" ${v===k?'aria-current="page"':''}>${ICON[k]}${n}</button>`).join('')}</div></nav>
   ${S.sheet?sheetView():''}${S.fsheet?foodSheetView():''}`;
+  if(S.fsheet?.scan)attachScan();else if(scanStream)stopScan();
 }
 
 /* --- регистрация / профиль --- */
@@ -754,13 +775,14 @@ function todayView(){
   const list=S.showAll?S.workouts:S.workouts.slice(0,8);
   return`<div class="hero"><span class="label">${dLabel(today())}</span><h1>Привет, ${esc(p.name)}</h1>
    <div class="week">${dots}<span class="muted" style="font-size:13px;margin-left:4px">${thisW.length} из ${p.days} на этой неделе</span></div></div>
+  ${backupCard()}${weekPopup()}
   <div class="stats"><div class="stat"><b>${thisW.length}</b><small>тренировок</small></div><div class="stat"><b>${sets}</b><small>подходов</small></div><div class="stat"><b>${tonFmt(ton)}</b><small>тоннаж</small></div></div>
   <section class="card"><button class="btn primary block" data-a="start" style="min-height:54px;font-size:16px">Начать тренировку</button>
    <span class="muted" style="font-size:13px">Выбираешь группу мышц → отмечаешь упражнения → записываешь каждый подход: вес и повторы.</span>
    ${repeatList()}</section>
   ${S.workouts.length?`<section class="card"><div><h2>Когда что тренировал</h2><span class="muted" style="font-size:13px">Сколько дней прошло с последней работы на мышцу</span></div><div class="gfresh">${Object.entries(GROUPS).map(([k,n])=>{const d=lastTrained(k);return`<span>${esc(n)}</span><span class="${d==null||d>=8?'':'muted'}" style="${d==null||d>=8?'color:var(--warn);font-weight:600':''}">${d==null?'не было':d===0?'сегодня':d+' дн.'}</span>`}).join('')}</div></section>`:''}
   <section class="card"><div class="row between"><h2>История</h2><span class="muted">${S.workouts.length} ${plural(S.workouts.length,'тренировка','тренировки','тренировок')}</span></div>
-   ${S.workouts.length?`<div class="hist">${list.map(w=>{const pr=prsOf(w);return`<button data-a="open" data-id="${esc(w.id)}"><span><span class="t">${esc(w.name||'Тренировка')}</span><br><span class="s">${dLabel(w.date)} · ${w.items.length} упр. · ${countSets(w)} подх.</span></span><span style="text-align:right"><span class="tnum">${tonFmt(tonnage(w))}</span>${pr.length?`<br><span class="chip pr">${pr.length} PR</span>`:''}</span></button>`}).join('')}</div>
+   ${S.workouts.length?`<div class="hist">${list.map(w=>{const pr=prsOf(w);return`<button data-a="open" data-id="${esc(w.id)}"><span><span class="t">${esc(w.name||'Тренировка')}</span><br><span class="s">${dLabel(w.date)} · ${w.items.length} упр. · ${countSets(w)} подх.${w.feel===3?' · тяжело':w.feel===1?' · легко':''}</span></span><span style="text-align:right"><span class="tnum">${tonFmt(tonnage(w))}</span>${pr.length?`<br><span class="chip pr">${pr.length} PR</span>`:''}</span></button>`}).join('')}</div>
    ${S.workouts.length>8?`<button class="btn sm ghost" data-a="showall">${S.showAll?'Свернуть':'Показать все'}</button>`:''}`
    :`<div class="empty-chart">Здесь появятся твои тренировки. Нажми «Начать» выше — первая запись займёт пару минут.</div>`}</section>`;
 }
@@ -775,6 +797,7 @@ function editorView(){
    return`<div class="ex"><div class="ex-h"><div><h3>${esc(ex.n)}</h3><div class="ex-meta">${esc(GROUPS[ex.g]||'')} · цель ${it.lo}–${it.hi} ${u}</div></div><button class="icon-btn" data-a="exdel" data-i="${i}" aria-label="Убрать упражнение">${ICON.x}</button></div>
     ${last?`<div class="ex-meta tnum">Прошлый раз, ${dShort(last.date)}: ${last.sets.map(s=>`${num(s.w)?fmt(num(s.w))+'×':''}${num(s.r)}`).join(' · ')}</div>`:'<div class="ex-meta">Первый раз — выбери вес с запасом 2–3 повтора.</div>'}
     ${sg&&!d.existing?`<div class="hint ${sg.kind}">${esc(sg.text)}</div>`:''}
+    <div id="hp-${i}">${exHelp(i)}</div>
     <div class="sethead"><span>#</span><span>${ex.bw?'доп. кг':'кг'}</span><span></span><span>${u}</span><span>✓</span><span></span></div>
     <div class="sets">${it.sets.map((s,j)=>`<div class="set ${s.done?'done':''}"><span class="n">${j+1}</span>
       <input class="in" id="w-${i}-${j}" data-f="w" data-i="${i}" data-j="${j}" inputmode="decimal" value="${esc(s.w)}" placeholder="${ex.bw?'0':'—'}" aria-label="Вес, подход ${j+1}">
@@ -783,6 +806,7 @@ function editorView(){
       <button class="ok" data-a="setdone" data-i="${i}" data-j="${j}" aria-label="Подход выполнен" aria-pressed="${!!s.done}">${ICON.check}</button>
       <button class="rm" data-a="setdel" data-i="${i}" data-j="${j}" aria-label="Удалить подход">${ICON.x}</button></div>`).join('')}</div>
     <button class="btn sm soft" data-a="setadd" data-i="${i}">+ подход</button></div>`}).join('')}
+  ${d.items.length?feelCard(d):''}
   <div class="actions"><button class="btn block" data-a="addex">+ Упражнение</button>
    <button class="btn primary block" data-a="finish">${d.existing?'Сохранить изменения':'Завершить тренировку'}</button>
    <div class="row between"><button class="btn ghost danger" data-a="cancel">${S.confirm==='cancel'?(d.existing?'Точно удалить тренировку?':'Точно отменить?'):(d.existing?'Удалить тренировку':'Отменить')}</button>${d.existing?'<button class="btn ghost" data-a="close">Закрыть без изменений</button>':''}</div></div>`;
@@ -813,7 +837,7 @@ function finishWorkout(){
   const items=d.items.map(it=>({ex:it.ex,lo:it.lo,hi:it.hi,sets:it.sets.filter(s=>num(s.r)>0).map(s=>({w:num(s.w),r:num(s.r)}))})).filter(it=>it.sets.length);
   if(!items.length){toast('Нет ни одного подхода с повторами');return}
   const prev=S.workouts.find(w=>w.id===d.id);
-  const w={id:d.id,date:d.date||today(),name:String(d.name||'').trim()||autoName(items),items,dur:prev?.dur??Math.round((Date.now()-d.started)/60000)};
+  const w={id:d.id,date:d.date||today(),name:String(d.name||'').trim()||autoName(items),items,dur:prev?.dur??Math.round((Date.now()-d.started)/60000)};if(d.feel)w.feel=d.feel;if(String(d.note||'').trim())w.note=String(d.note).trim();
   S.workouts=S.workouts.filter(x=>x.id!==w.id);S.workouts.push(w);sortW();put(w.id,w);
   S.draft=null;saveDraft();S.timer=null;S.confirm=null;S.customForm=null;
   const pr=prsOf(w);toast(pr.length?`Сохранено. Новый рекорд: ${pr.slice(0,2).join(', ')}${pr.length>2?' и др.':''}`:'Тренировка сохранена');
@@ -871,10 +895,10 @@ function trainMin(d){let m=0;for(const w of S.workouts)if(w.date===d)m+=num(w.du
 function dayTargets(d){ // норма на конкретный день: базовый обмен × бытовая активность + тренировка этого дня, поправка на цель
   const p=S.profile,w=num(p.w),h=num(p.h),a=num(p.age);
   const bmr=w&&h&&a?10*w+6.25*h-5*a+(p.sex==='f'?-161:5):1600;
-  const tm=trainMin(d),extra=tm?4*w*tm/60:0;const adj={fat:.85,mass:1.1,strength:1.05,health:1}[p.goal]||1;
-  const kcal=Math.round((bmr*1.35+extra)*adj/10)*10;const pk={fat:2,mass:1.8,strength:1.8,health:1.6}[p.goal]||1.7;
+  const tm=trainMin(d),extra=tm?4*w*tm/60:0,act=actExtra(d);const adj={fat:.85,mass:1.1,strength:1.05,health:1}[p.goal]||1;
+  const kcal=Math.round((bmr*1.35+extra+act)*adj/10)*10;const pk={fat:2,mass:1.8,strength:1.8,health:1.6}[p.goal]||1.7;
   const prot=Math.round(w*pk),fat=Math.round(Math.max(w*0.8,kcal*0.27/9)),carb=Math.max(0,Math.round((kcal-prot*4-fat*9)/4));
-  return{kcal,prot,fat,carb,tm,extra:Math.round(extra*adj/10)*10}}
+  return{kcal,prot,fat,carb,tm,extra:Math.round(extra*adj/10)*10,act:Math.round(act*adj/10)*10}}
 function totals(es){const t={k:0,p:0,f:0,c:0,vf:0,veg:0,dairy:0,junk:0,fish:0,alc:0,n:es.length};
   for(const e of es){const fd=entryFood(e);t.k+=e.k;t.p+=e.p;t.f+=e.fa;t.c+=e.c;
     if(fd.cat==='veg'){t.vf+=e.g;t.veg+=e.g}else if(fd.v){t.vf+=e.g*fd.v;t.veg+=e.g*fd.v}
@@ -899,15 +923,17 @@ const KCAL_UP='пачка творога с бананом (+330 ккал), ов
 function foodTips(){
   const p=S.profile,T=[],add=(k,t,x)=>T.push({k,t,x});const st=foodStats(7),wt=weightTrend();
   if(!st){add('info','Записывай еду 2–3 дня','Вноси всё, что ешь, хотя бы примерно на глаз. После 2–3 полных дней здесь появятся выводы: где добавить калорий, где убрать, хватает ли белка, овощей и молочного.');return T}
-  const{avg,tg}=st,dk=avg.k-tg.kcal,pct=dk/tg.kcal;const junkTxt=st.topJunk.length?` Больше всего лишнего даёт: ${st.topJunk.join(', ').toLowerCase()}.`:' Срезать проще всего масло, майонез, сладкое и перекусы.';
+  const{avg,tg}=st,dk=avg.k-tg.kcal,pct=dk/tg.kcal,wm=measTrend('waist');const junkTxt=st.topJunk.length?` Больше всего лишнего даёт: ${st.topJunk.join(', ').toLowerCase()}.`:' Срезать проще всего масло, майонез, сладкое и перекусы.';
   const n0=T.length;
   if(p.goal==='mass'){
     if(pct<-0.08)add('add','Добавь калорий',`В среднем ${R(avg.k)} ккал при цели ${tg.kcal} — не хватает ≈${R(-dk)} в день. Без профицита масса не растёт. Варианты: ${KCAL_UP}.`);
     else if(wt&&wt.perW<0.05)add('add','Вес стоит — прибавь 200–300 ккал',`Ешь около цели (${R(avg.k)} ккал), но за ${wt.span} дн. вес ${wt.perW<0?'снизился':'не растёт'}. Твоя реальная норма выше расчётной — добавь 200–300 ккал: ${KCAL_UP}.`);
+    else if(wm&&wm.perW>0.5)add('remove','Талия растёт быстро',`+${fmt(wm.delta)} см на талии за ${wm.span} дн. — набор идёт с лишним жиром. Убери 150–200 ккал.${junkTxt}`);
     else if(wt&&wt.perW>0.5)add('remove','Вес растёт слишком быстро',`+${fmt(wt.perW,2)} кг в неделю — часть уходит в жир. Убери 200–300 ккал.${junkTxt}`);
   }else if(p.goal==='fat'){
     if(pct>0.08)add('remove','Убавь калории',`В среднем ${R(avg.k)} ккал при цели ${tg.kcal} — лишние ≈${R(dk)} в день.${junkTxt}`);
     else if(pct<-0.25)add('add','Слишком мало еды',`${R(avg.k)} ккал — на четверть ниже цели. При таком дефиците уходят мышцы и падает сила. Добавь ≈${R(tg.kcal*0.85-avg.k)} ккал — лучше белком и крупами.`);
+    else if(wt&&wt.perW>-0.1&&wm&&wm.delta<=-1)add('food','Вес стоит, но талия уходит',`За ${wm.span} дн. талия ${fmt(wm.delta)} см при почти том же весе — жир уходит, мышцы растут. Калории не урезай, продолжай так же.`);
     else if(wt&&wt.perW>-0.1)add('remove','Вес не уходит — срежь ещё 150–200 ккал',`Калории вроде в цели, но за ${wt.span} дн. вес почти не изменился. Часть еды могла не попасть в дневник (масло, соусы, напитки) — либо твоя норма ниже расчётной.${junkTxt}`);
     if(wt&&wt.perW<-num(p.w)*0.01)add('add','Худеешь слишком быстро',`${fmt(wt.perW,2)} кг в неделю — больше 1% веса. Добавь 150–200 ккал и держи белок, иначе уходят мышцы.`);
   }else{
@@ -924,6 +950,10 @@ function foodTips(){
   else if(fs<0.18&&avg.k>800)add('add','Мало жиров',`Всего ${R(fs*100)}% калорий из жиров. Жиры нужны для гормонов, в том числе для тестостерона: горсть орехов, рыба, ложка масла в салат.`);
   if(st.trainDays&&p.goal!=='fat'&&st.trainCarb<num(p.w)*3)add('add','Углеводы в дни тренировок',`В дни тренировок в среднем ${R(st.trainCarb)} г углеводов, для силовых нужно от ${R(num(p.w)*3)} г. Порция гречки, риса или макарон за 1,5–2 часа до зала — больше сил на последние подходы.`);
   if(st.alc>=3)add('remove','Меньше алкоголя',`${st.alc} раза алкоголь за ${st.n} ${plural(st.n,'день','дня','дней')} записей. Алкоголь тормозит восстановление и синтез белка на 1–2 дня — прогресс в зале будет медленнее.`);
+  const wd=[],sd=[];for(let i=1;i<=7;i++){const dd=shiftD(today(),-i),l=dayLog(dd);if(num(l.w))wd.push(num(l.w)/waterNorm(dd));if(num(l.st))sd.push(num(l.st))}
+  const mean=a=>a.reduce((x,y)=>x+y,0)/a.length;
+  if(wd.length>=3&&mean(wd)<0.7)add('add','Пей больше воды',`В среднем ${R(mean(wd)*100)}% от нормы воды. Даже лёгкое обезвоживание снижает силу на тренировке: держи бутылку под рукой и выпивай стакан к каждому приёму пищи.`);
+  if(sd.length>=3&&mean(sd)<6000&&p.goal!=='mass')add('add','Больше шагов',`В среднем ${R(mean(sd))} шагов в день. Цель — 8–10 тысяч: это +150–250 ккал расхода без усталости для тренировок.`);
   return T}
 function dayHint(t,tg,isT){
   if(!t.n)return isT?'Добавь первый приём пищи — кнопка «+ Добавить» у завтрака, обеда, ужина или перекуса. Вес можно на глаз: у продуктов есть подсказки «1 шт», «порция», «ложка».':'В этот день ничего не записано.';
@@ -960,11 +990,12 @@ function foodView(){
   return`<div class="hero"><span class="label">Питание · цель «${esc((GOALS[S.profile.goal]||GOALS.mass).n.toLowerCase())}»</span>
    <div class="daynav"><button class="icon-btn" data-a="fday" data-n="-1" aria-label="Предыдущий день">‹</button><h1>${esc(lbl)}</h1><button class="icon-btn" data-a="fday" data-n="1" aria-label="Следующий день" ${isT?'disabled':''}>›</button></div></div>
   <section class="card">
-   <div class="kc"><b>${R(t.k)}</b><span class="muted">из ${tg.kcal} ккал</span>${tg.tm?`<span class="chip up">тренировка: +${tg.extra} ккал</span>`:''}</div>
+   <div class="kc"><b>${R(t.k)}</b><span class="muted">из ${tg.kcal} ккал</span>${tg.tm?`<span class="chip up">тренировка: +${tg.extra} ккал</span>`:''}${tg.act?`<span class="chip up">активность: +${tg.act} ккал</span>`:''}</div>
    ${meter(t.k,tg.kcal)}
    <div class="macros">${[['Белки',t.p,tg.prot],['Жиры',t.f,tg.fat],['Углеводы',t.c,tg.carb]].map(([n,v,m])=>`<div><span class="muted">${n}</span><b>${R(v)} <span class="muted" style="font-weight:400">/ ${m} г</span></b>${meter(v,m)}</div>`).join('')}</div>
    <div class="chips"><span class="chip ${t.vf>=400?'up':''}">Овощи и фрукты ${R(t.vf)} / 400 г</span><span class="chip ${t.dairy>=2?'up':''}">Молочное ${fmt(t.dairy)} / 2 порц.</span></div>
    <p class="fhint">${esc(dayHint(t,tg,isT))}</p></section>
+  ${activityCard(d)}
   ${meals}
   <section class="card"><div><h2>Калории за неделю</h2><span class="muted" style="font-size:13px">Пунктир — норма дня (в дни тренировок выше). Зелёный — в цель ±10%, красный — перебор.</span></div>${kcalChart()}</section>
   <div class="hero" style="margin-top:6px"><h2>Что поправить в питании</h2><span class="muted" style="font-size:13px">По дневнику за 7 дней, весу и тренировкам</span></div>
@@ -981,7 +1012,14 @@ function calcHTML(){const fs=S.fsheet,g=num(fs.g),m=macros(fs.fd,g);return g>0?`
 function updFoodCalc(){const c=$('#fs-calc');if(c)c.textContent=calcHTML();document.querySelectorAll('[data-a="fqg"]').forEach(b=>b.classList.toggle('on',num(b.dataset.g)===num(S.fsheet.g)))}
 function foodSheetView(){
   const fs=S.fsheet,q=(fs.q||'').toLowerCase().trim();let title=MEALS[fs.m],body='',foot='',back='',search=true;
-  if(fs.custom){title='Свой продукт';search=false;back=`<button class="icon-btn" data-a="fback" aria-label="Назад">←</button>`;
+  if(fs.scan){title='Штрих-код';search=false;back=`<button class="icon-btn" data-a="fback" aria-label="Назад">←</button>`;
+    body=`<div style="display:flex;flex-direction:column;gap:12px;padding-top:10px">${hasDetector()?'<video id="scan-v" class="scanv" playsinline muted></video>':'<div class="fhint">Сканер камерой работает в Chrome на Android. Здесь впиши цифры под штрих-кодом.</div>'}
+     <span class="muted" style="font-size:13px" id="scan-st">${esc(fs.scanMsg||(hasDetector()?'Наведи камеру на штрих-код на упаковке':''))}</span>
+     <label class="field"><span>Цифры кода</span><div class="gin"><input class="in tnum" id="bc-in" inputmode="numeric" autocomplete="off" placeholder="4600000000000" style="font-size:17px"><button class="btn soft" data-a="bcfind">Найти</button></div></label>
+     <span class="muted" style="font-size:12px">Ищу в открытой базе Open Food Facts. Найденный продукт сохранится у тебя и в следующий раз найдётся без интернета.</span></div>`;
+    foot=' '}
+  else if(fs.recipe){const o=recipeView(fs,q);title=o.title;search=o.search;body=o.body;foot=o.foot||' ';back=`<button class="icon-btn" data-a="fback" aria-label="Назад">←</button>`}
+  else if(fs.custom){title='Свой продукт';search=false;back=`<button class="icon-btn" data-a="fback" aria-label="Назад">←</button>`;
     body=`<div class="card" style="margin-top:8px"><label class="field"><span>Название</span><input class="in" id="cf-n" value="${esc(fs.q||'')}" placeholder="Например: каша овсяная с ягодами" autocomplete="off"></label>
      <span class="muted" style="font-size:13px">На 100 г — смотри на упаковке. Можно вписать только калории.</span>
      <div class="grid2"><label class="field"><span>Ккал</span><input class="in tnum" id="cf-k" inputmode="decimal"></label><label class="field"><span>Белки, г</span><input class="in tnum" id="cf-p" inputmode="decimal"></label>
@@ -1004,7 +1042,7 @@ function foodSheetView(){
   else if(fs.cat){title=FCAT[fs.cat];back=`<button class="icon-btn" data-a="fback" aria-label="К группам">←</button>`;
     body=allFoods().filter(f=>f.cat===fs.cat).map(f=>foodRow(f,0,false)).join('')+`<button class="btn block soft" style="margin-top:14px" data-a="fcustom">+ Свой продукт</button>`}
   else{const rec=recentFoods();
-    body=(rec.length?`<div class="pgroup"><span class="label">Недавние</span>${rec.map(x=>foodRow(x.fd,x.g,false)).join('')}</div>`:'')+
+    body=`<div class="row" style="padding-top:10px"><button class="btn sm soft" data-a="fscan">Штрих-код</button><button class="btn sm soft" data-a="frecipe">+ Своё блюдо из продуктов</button></div>`+(rec.length?`<div class="pgroup"><span class="label">Недавние</span>${rec.map(x=>foodRow(x.fd,x.g,false)).join('')}</div>`:'')+
      `<div class="pgroup"><span class="label">Группы продуктов</span><div class="ggrid">${Object.entries(FCAT).map(([k,n])=>`<button class="gtile" data-a="fcat" data-c="${k}"><b>${esc(n)}</b><small>${allFoods().filter(f=>f.cat===k).length} шт.</small></button>`).join('')}</div></div>
      <button class="btn block soft" style="margin-top:14px" data-a="fcustom">+ Свой продукт</button>`}
   if(!foot)foot=`<span class="muted" style="font-size:13px">Выбери продукт — потом впишешь примерный вес</span>`;
@@ -1022,8 +1060,176 @@ function saveCustomFood(){
   const n=($('#cf-n')?.value||'').trim();if(!n){toast('Впиши название');$('#cf-n')?.focus();return}
   const v=id=>Math.max(0,num($(id)?.value));const p=v('#cf-p'),f=v('#cf-f'),c=v('#cf-c');let k=v('#cf-k');if(!k)k=R(p*4+f*9+c*4);
   if(!k){toast('Впиши калории на 100 г');$('#cf-k')?.focus();return}
-  const ug=R(v('#cf-ug'));const fd={id:'cf_'+Date.now().toString(36),n,cat:$('#cf-cat')?.value||'meal',k,p,f,c,my:1};if(ug){fd.u='порция';fd.ug=ug}
+  const ug=R(v('#cf-ug'));const fd={id:'cf_'+Date.now().toString(36),n,cat:$('#cf-cat')?.value||'meal',k,p,f,c,my:1};if(ug){fd.u='порция';fd.ug=ug}if(S.fsheet.bc)fd.bc=S.fsheet.bc;
   S.profile.foods=(S.profile.foods||[]).concat(fd);mirror();S.fsheet.custom=false;toast('Продукт сохранён: '+n);pickFood(fd,ug||100)}
+
+/* ---------- дневные отметки: вода, шаги, кардио ---------- */
+const dayLog=d=>S.days[d]||{};
+function setDay(d,patch){S.days[d]=Object.assign({},S.days[d],patch,{u:Date.now()});mirror()}
+const waterNorm=d=>Math.max(4,Math.ceil((33*num(S.profile.w)+(trainMin(d)?500:0)+num(dayLog(d).cm)*8)/250)); // стаканы по 250 мл
+function actExtra(d){const w=num(S.profile.w),l=dayLog(d);return Math.max(0,num(l.st)-5000)*0.0005*w+num(l.cm)*0.1*w}
+const meterH=(v,max)=>{const r=max?v/max:0;return`<div class="meter"><i class="${r>1.1?'over':r>=0.9?'ok':''}" style="width:${Math.min(100,r*100)}%"></i></div>`};
+function activityCard(d){const l=dayLog(d),wn=waterNorm(d),wc=num(l.w),tg=dayTargets(d);
+  return`<section class="card"><h2>Вода и активность</h2>
+   <div class="row between"><div><b class="tnum" style="font-size:20px;font-family:var(--f-display)">${wc} из ${wn}</b> <span class="muted" style="font-size:13px">стаканов по 250 мл · ${fmt(wc*0.25)} л</span></div>
+    <div class="row" style="gap:6px;flex-wrap:nowrap"><button class="btn sm" data-a="water" data-n="-1" aria-label="Убрать стакан" style="min-width:44px">−</button><button class="btn sm primary" data-a="water" data-n="1" style="white-space:nowrap">+ стакан</button></div></div>
+   ${meterH(wc,wn)}
+   <div class="grid2"><label class="field"><span>Шаги за день</span><input class="in tnum" data-f="steps" inputmode="numeric" value="${l.st||''}" placeholder="например 8000"></label>
+    <label class="field"><span>Кардио, мин</span><input class="in tnum" data-f="cardio" inputmode="numeric" value="${l.cm||''}" placeholder="бег, вело…"></label></div>
+   <span class="muted" style="font-size:13px">${tg.act?`Активность добавила к норме +${tg.act} ккал.`:'Шаги сверх 5000 и кардио добавляются к норме калорий.'}</span></section>`}
+
+/* ---------- замеры и фото ---------- */
+const MEAS={waist:'Талия',chest:'Грудь',hips:'Ягодицы',arm:'Бицепс',thigh:'Бедро'};
+function measTrend(k,days=42){const ms=(S.profile.meas||[]).filter(m=>num(m[k])&&daysAgo(m.d)<days).sort((a,b)=>a.d.localeCompare(b.d));if(ms.length<2)return null;
+  const span=daysAgo(ms[0].d)-daysAgo(ms.at(-1).d);if(span<10)return null;const delta=num(ms.at(-1)[k])-num(ms[0][k]);return{span,delta,perW:delta/span*7}}
+function measCard(){const p=S.profile,ms=(p.meas||[]).slice().sort((a,b)=>a.d.localeCompare(b.d)),k=S.measK||'waist';
+  const lastOf=kk=>{for(let i=ms.length-1;i>=0;i--)if(num(ms[i][kk]))return ms[i];return null},firstOf=kk=>ms.find(m=>num(m[kk]));
+  const rows=Object.entries(MEAS).filter(([kk])=>lastOf(kk)).map(([kk,n])=>{const l=lastOf(kk),f=firstOf(kk),dd=num(l[kk])-num(f[kk]);
+    return`<tr><td>${esc(n)}</td><td class="num">${fmt(num(l[kk]))} см</td><td class="num">${f===l?'—':(dd>0?'+':'')+fmt(dd)+' см'}</td></tr>`}).join('');
+  const pts=ms.filter(m=>num(m[k])).map(m=>({d:m.d,v:num(m[k])}));
+  return`<section class="card"><div><h2>Замеры тела</h2><span class="muted" style="font-size:13px">Раз в 1–2 недели, утром, сантиметровой лентой. Вес может стоять, а талия и руки — меняться.</span></div>
+   ${rows?`<div style="overflow-x:auto"><table class="t"><thead><tr><th>Замер</th><th style="text-align:right">Сейчас</th><th style="text-align:right">С начала</th></tr></thead><tbody>${rows}</tbody></table></div>
+   <label class="field"><span>График</span><select class="in" data-f="meask">${Object.entries(MEAS).map(([kk,n])=>`<option value="${kk}" ${kk===k?'selected':''}>${esc(n)}</option>`).join('')}</select></label>${lineChart(pts,'см')}`:''}
+   <div class="grid3">${Object.entries(MEAS).map(([kk,n])=>{const l=lastOf(kk);return`<label class="field"><span>${esc(n)}, см</span><input class="in tnum" id="m-${kk}" inputmode="decimal" placeholder="${l?fmt(num(l[kk])):''}"></label>`}).join('')}</div>
+   <button class="btn soft" data-a="measure">Записать замеры</button></section>`}
+
+const IDB={db:null,
+  open(){return new Promise((res,rej)=>{if(this.db)return res(this.db);const r=indexedDB.open('trenirovki',1);r.onupgradeneeded=()=>r.result.createObjectStore('photos',{keyPath:'id'});r.onsuccess=()=>{this.db=r.result;res(this.db)};r.onerror=()=>rej(r.error)})},
+  async all(){const db=await this.open();return new Promise((res,rej)=>{const q=db.transaction('photos').objectStore('photos').getAll();q.onsuccess=()=>res(q.result||[]);q.onerror=()=>rej(q.error)})},
+  async put(o){const db=await this.open();return new Promise((res,rej)=>{const t=db.transaction('photos','readwrite');t.objectStore('photos').put(o);t.oncomplete=()=>res();t.onerror=()=>rej(t.error)})},
+  async del(id){const db=await this.open();return new Promise((res,rej)=>{const t=db.transaction('photos','readwrite');t.objectStore('photos').delete(id);t.oncomplete=()=>res();t.onerror=()=>rej(t.error)})}};
+const sortPh=()=>S.photos.sort((a,b)=>a.d.localeCompare(b.d)||a.id.localeCompare(b.id));
+async function loadPhotos(){try{S.photos=await IDB.all();sortPh();if(S.view==='progress'&&!S.draft)render()}catch{}}
+function shrink(file){return new Promise((res,rej)=>{const img=new Image(),url=URL.createObjectURL(file);
+  img.onload=()=>{const s=Math.min(1,900/Math.max(img.width,img.height));const c=document.createElement('canvas');c.width=Math.round(img.width*s);c.height=Math.round(img.height*s);
+    c.getContext('2d').drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(url);res(c.toDataURL('image/jpeg',0.72))};
+  img.onerror=()=>{URL.revokeObjectURL(url);rej(new Error('img'))};img.src=url})}
+async function addPhoto(file){try{const data=await shrink(file);const ph={id:'p-'+Date.now().toString(36),d:today(),data};await IDB.put(ph);S.photos.push(ph);sortPh();toast('Фото сохранено');render()}catch{toast('Не получилось сохранить фото')}}
+function photoCard(){const ph=S.photos,f=ph[0],l=ph.at(-1);
+  return`<section class="card"><div><h2>Фото прогресса</h2><span class="muted" style="font-size:13px">Раз в 2–4 недели, при одном свете и в одной позе. Фото сжимаются, хранятся в этом браузере и попадают в файл переноса.</span></div>
+   ${ph.length>=2?`<div class="ba"><figure><img src="${f.data}" alt="Было, ${dShort(f.d)}"><figcaption>Было · ${dShort(f.d)}</figcaption></figure><figure><img src="${l.data}" alt="Стало, ${dShort(l.d)}"><figcaption>Стало · ${dShort(l.d)}</figcaption></figure></div>`:''}
+   ${ph.length?`<div class="phgrid">${ph.slice().reverse().map(x=>`<div class="ph"><img src="${x.data}" alt="Фото ${dShort(x.d)}" loading="lazy"><span>${dShort(x.d)}</span><button class="icon-btn" data-a="phdel" data-id="${esc(x.id)}" aria-label="Удалить фото">${S.confirm==='ph'+x.id?'?':ICON.x}</button></div>`).join('')}</div>`:''}
+   ${S.confirm?.startsWith?.('ph')?'<span class="muted" style="font-size:13px">Нажми «?» ещё раз, чтобы удалить фото</span>':''}
+   <button class="btn soft" data-a="phadd">+ Добавить фото</button><input type="file" id="ph-file" accept="image/*" hidden></section>`}
+
+/* ---------- резервная копия и недельный отчёт ---------- */
+function backupCard(){
+  if(!S.workouts.length&&!S.food.length)return'';const last=lsGet('zhj.lastExport'),sn=lsGet('zhj.snooze');
+  if(sn&&sn>today())return'';const ago=last?daysAgo(last):null;if(ago!=null&&ago<7)return'';const sh=canShareFile();
+  return`<section class="card" style="border-color:var(--pr)"><div><h2>Сохрани резервную копию</h2><span class="muted" style="font-size:14px">${ago==null?'Копии ещё не было':`Последняя копия — ${ago} ${plural(ago,'день','дня','дней')} назад`}. Всё хранится только в браузере телефона: если его очистить, тренировки и питание пропадут. Отправь файл себе в Telegram или на почту.</span></div>
+   <div class="row"><button class="btn primary" data-a="${sh?'share':'download'}">${sh?'Отправить копию':'Сохранить копию'}</button><button class="btn ghost" data-a="snooze">Через 2 дня</button></div></section>`}
+function weekReport(ws){
+  const p=S.profile,we=shiftD(ws,6),pws=shiftD(ws,-7),inW=d=>d>=ws&&d<=we,inP=d=>d>=pws&&d<ws;
+  const W=S.workouts.filter(w=>inW(w.date)),P=S.workouts.filter(w=>inP(w.date));
+  const ton=W.reduce((a,w)=>a+tonnage(w),0),pton=P.reduce((a,w)=>a+tonnage(w),0),sets=W.reduce((a,w)=>a+countSets(w),0);
+  const prs=[...new Set(W.flatMap(w=>prsOf(w)))];
+  const fd=[];for(let i=0;i<7;i++){const d=shiftD(ws,i);if(d>today())break;const es=dayFood(d);if(!es.length)continue;fd.push({t:totals(es),tg:dayTargets(d)})}
+  const avg=f=>fd.length?fd.reduce((a,x)=>a+f(x),0)/fd.length:0;
+  const wIn=(p.weights||[]).filter(x=>inW(x.d)),wB=(p.weights||[]).filter(x=>x.d<ws);const wNow=wIn.at(-1)?.kg,wPrev=wB.at(-1)?.kg;
+  const mIn=(p.meas||[]).filter(m=>inW(m.d)&&num(m.waist)),mB=(p.meas||[]).filter(m=>m.d<ws&&num(m.waist));
+  const water=[],steps=[];for(let i=0;i<7;i++){const l=dayLog(shiftD(ws,i));if(num(l.w))water.push(num(l.w)*0.25);if(num(l.st))steps.push(num(l.st))}
+  const mean=a=>a.length?a.reduce((x,y)=>x+y,0)/a.length:null;
+  return{ws,n:W.length,pn:P.length,sets,ton,pton,prs,fdays:fd.length,kcal:avg(x=>x.t.k),tk:avg(x=>x.tg.kcal),prot:avg(x=>x.t.p),tp:avg(x=>x.tg.prot),vf:avg(x=>x.t.vf),
+    wNow,wDelta:wNow!=null&&wPrev!=null?wNow-wPrev:null,waistDelta:mIn.length&&mB.length?num(mIn.at(-1).waist)-num(mB.at(-1).waist):null,
+    water:mean(water),steps:mean(steps),heavy:W.filter(w=>w.feel===3).length,empty:!W.length&&!fd.length}}
+function reportHTML(r){
+  const sgn=(v,d=1)=>(v>0?'+':'')+fmt(v,d),p=S.profile,L=[];
+  L.push(['Тренировки',`${r.n} из ${p.days}${r.pn?` (неделей раньше ${r.pn})`:''}`]);
+  if(r.n)L.push(['Подходы и тоннаж',`${r.sets} · ${tonFmt(r.ton)}${r.pton?` (${sgn((r.ton-r.pton)/r.pton*100,0)}%)`:''}`]);
+  if(r.n)L.push(['Рекорды',r.prs.length?r.prs.slice(0,4).join(', ')+(r.prs.length>4?` и ещё ${r.prs.length-4}`:''):'нет']);
+  if(r.heavy)L.push(['Тяжёлых тренировок',String(r.heavy)]);
+  if(r.fdays){L.push(['Калории',`${R(r.kcal)} из ${R(r.tk)} ккал в день (${r.fdays} ${plural(r.fdays,'день','дня','дней')} записей)`]);L.push(['Белок',`${R(r.prot)} из ${R(r.tp)} г в день`]);L.push(['Овощи и фрукты',`${R(r.vf)} г в день`])}
+  if(r.water!=null)L.push(['Вода',`${fmt(r.water)} л в день`]);
+  if(r.steps!=null)L.push(['Шаги',`${R(r.steps)} в день`]);
+  if(r.wNow!=null)L.push(['Вес',`${fmt(r.wNow)} кг${r.wDelta!=null?` (${sgn(r.wDelta)} кг)`:''}`]);
+  if(r.waistDelta!=null)L.push(['Талия',`${sgn(r.waistDelta)} см`]);
+  const tip=buildTips().find(t=>['add','remove','progress','food'].includes(t.k)&&t.t!=='Питание под цель');
+  return`<table class="t"><tbody>${L.map(([a,b])=>`<tr><td>${esc(a)}</td><td class="num" style="white-space:normal">${esc(b)}</td></tr>`).join('')}</tbody></table>
+   ${tip?`<div class="tip ${tip.k}"><span class="k">Главное на неделю</span><h3>${esc(tip.t)}</h3><p>${esc(tip.x)}</p></div>`:''}`}
+const wkLabel=ws=>`${dShort(ws)} – ${dShort(shiftD(ws,6))}`;
+function weekPopup(){const ws=shiftD(weekKey(today()),-7);if(lsGet('zhj.repSeen')===ws)return'';const r=weekReport(ws);if(r.empty)return'';
+  return`<section class="card" style="border-color:var(--accent)"><div class="row between" style="flex-wrap:nowrap"><div><span class="label">Итоги прошлой недели</span><h2>${wkLabel(ws)}</h2></div><button class="icon-btn" data-a="repseen" data-w="${ws}" aria-label="Скрыть отчёт">${ICON.x}</button></div>${reportHTML(r)}</section>`}
+function reportSection(){const cur=weekKey(today()),ws=S.repW||shiftD(cur,-7),r=weekReport(ws);
+  return`<section class="card"><div class="daynav"><button class="icon-btn" data-a="repw" data-n="-7" aria-label="Предыдущая неделя">‹</button><div><span class="label">${ws===cur?'Эта неделя, пока':'Отчёт за неделю'}</span><h2>${wkLabel(ws)}</h2></div><button class="icon-btn" data-a="repw" data-n="7" ${ws>=cur?'disabled':''} aria-label="Следующая неделя">›</button></div>
+   ${r.empty?'<div class="empty-chart">За эту неделю нет записей</div>':reportHTML(r)}</section>`}
+
+/* ---------- разминка, блины, самочувствие ---------- */
+const BAR=new Set(['bench','deadlift','row','squat','ohp','rdl','hip_thrust','curl']);
+const isBar=ex=>!!ex&&(BAR.has(ex.id)||/штанг/i.test(ex.n||''));
+function platesTxt(w,bar=20){let side=(w-bar)/2;if(side<=0)return'';const out=[];for(const pl of[25,20,15,10,5,2.5,1.25])while(side>=pl-1e-6){out.push(pl);side-=pl}
+  return out.map(x=>fmt(x,2)).join(' + ')+(side>0.01?' (≈)':'')}
+function warmupTxt(ex,w){const bar=isBar(ex),steps=bar?[[0,10],[.4,5],[.6,3],[.8,2]]:[[.5,8],[.75,4]],out=[];
+  for(const[k,r]of steps){let x=k?round25(w*k):20;if(bar&&x<20)x=20;if(x<=0||x>=w||out.some(o=>o[0]===x))continue;out.push([x,r])}
+  return out.map(([x,r])=>`${fmt(x)}×${r}`).join(' · ')}
+function exHelp(i){const d=S.draft,it=d?.items[i],ex=it&&exById(it.ex);if(!ex||ex.bw)return'';
+  const w=num(it.sets.find(s=>num(s.w))?.w);if(!w)return'';const out=[];
+  if(!d.existing&&ex.c&&w>=30&&!it.sets.some(s=>s.done)){const wu=warmupTxt(ex,w);if(wu)out.push(`Разминка: ${wu}`)}
+  if(isBar(ex)&&w>20){const pl=platesTxt(w);if(pl)out.push(`Блины на сторону для ${fmt(w)} кг: ${pl} (гриф 20)`)}
+  return out.map(t=>`<div class="ex-meta tnum">${esc(t)}</div>`).join('')}
+function feelCard(d){return`<section class="card"><h2>Как прошла тренировка?</h2><div class="qg">${[[1,'Легко'],[2,'Нормально'],[3,'Тяжело']].map(([v,n])=>`<button data-a="feel" data-v="${v}" class="${d.feel===v?'on':''}">${n}</button>`).join('')}</div>
+   <input class="in" data-f="note" value="${esc(d.note||'')}" placeholder="Заметка: болит плечо, не выспался…" autocomplete="off"></section>`}
+
+/* ---------- штрих-код (Open Food Facts) ---------- */
+let scanStream=null,scanTimer=null,scanBusy=false;
+const hasDetector=()=>'BarcodeDetector' in window;
+function attachScan(){const v=$('#scan-v');if(v&&scanStream&&v.srcObject!==scanStream){v.srcObject=scanStream;v.play().catch(()=>{})}}
+function stopScan(){clearInterval(scanTimer);scanTimer=null;if(scanStream){scanStream.getTracks().forEach(t=>t.stop());scanStream=null}}
+function setScanMsg(m){if(S.fsheet)S.fsheet.scanMsg=m;const e=$('#scan-st');if(e)e.textContent=m}
+async function startScan(){
+  if(!hasDetector()||scanStream)return;
+  try{scanStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'},audio:false})}catch{setScanMsg('Нет доступа к камере — впиши цифры кода ниже');return}
+  if(!S.fsheet?.scan){stopScan();return}attachScan();
+  let det;try{det=new BarcodeDetector({formats:['ean_13','ean_8','upc_a','upc_e']})}catch{det=new BarcodeDetector()}
+  scanTimer=setInterval(async()=>{const v=$('#scan-v');if(!v||scanBusy||v.readyState<2)return;scanBusy=true;
+    try{const r=await det.detect(v);if(r[0]?.rawValue){stopScan();lookupBarcode(r[0].rawValue)}}catch{}scanBusy=false},350)}
+function offCat(t){const has=s=>t.includes(s),any=s=>t.some(x=>x.includes(s));
+  if(has('en:beverages'))return any('alcoholic')?{cat:'drink',a:1}:any('sweetened')||any('sodas')||any('juices')?{cat:'drink',j:1}:{cat:'drink'};
+  if(['chocolate','biscuit','confectioner','candies','cakes','ice-cream','sweet-snacks','salty-snacks','chips','crisps'].some(any))return{cat:'sweet',j:1};
+  if(any('cottage-cheese'))return{cat:'dairy',sv:100};if(any('cheeses'))return{cat:'dairy',sv:30};if(any('yogurt'))return{cat:'dairy',sv:150};if(has('en:dairies')||any('milks'))return{cat:'dairy',sv:200};
+  if(any('sausages'))return{cat:'meat',j:1};if(any('fishes')||any('seafood'))return{cat:'fish'};if(any('en:meats'))return{cat:'meat'};
+  if(any('breads'))return{cat:'bread'};if(any('cereals')||any('pastas')||any('rices'))return{cat:'grain'};if(any('nuts'))return{cat:'nut'};
+  if(any('en:fruits'))return{cat:'fruit'};if(any('en:vegetables'))return{cat:'veg'};if(any('eggs'))return{cat:'egg'};return{cat:'meal'}}
+async function lookupBarcode(raw){
+  const code=String(raw||'').replace(/\D/g,'');if(code.length<6){toast('Похоже, код неполный — нужно 8 или 13 цифр');return}
+  if(!S.fsheet)return;const own=allFoods().find(f=>f.bc===code);if(own){stopScan();S.fsheet.scan=false;pickFood(own);return}
+  setScanMsg('Ищу '+code+'…');
+  try{const r=await fetch(`https://world.openfoodfacts.org/api/v2/product/${code}.json?fields=product_name,product_name_ru,brands,nutriments,serving_quantity,categories_tags`);
+    const j=r.ok?await r.json():{};const pr=j.product,nu=pr?.nutriments||{};let k=num(nu['energy-kcal_100g']);if(!k&&nu.energy_100g)k=num(nu.energy_100g)/4.184;
+    if(!S.fsheet)return;stopScan();
+    if(!pr||!k){Object.assign(S.fsheet,{scan:false,custom:true,bc:code,q:String(pr?.product_name_ru||pr?.product_name||'')});render();toast('В базе нет калорийности — впиши с упаковки, в следующий раз найдётся по коду');return}
+    const name=String(pr.product_name_ru||pr.product_name||'Продукт '+code).trim()+(pr.brands?` (${String(pr.brands).split(',')[0].trim()})`:'');
+    const fd=Object.assign({id:'cf_bc'+code,n:name,bc:code,k:R(k),p:r1(num(nu.proteins_100g)),f:r1(num(nu.fat_100g)),c:r1(num(nu.carbohydrates_100g)),my:1},offCat(pr.categories_tags||[]));
+    const sq=num(pr.serving_quantity);if(sq>0&&sq<2000){fd.u='порция';fd.ug=R(sq)}
+    S.profile.foods=(S.profile.foods||[]).filter(f=>f.id!==fd.id).concat(fd);mirror();S.fsheet.scan=false;toast('Найдено: '+name);pickFood(fd);
+  }catch{setScanMsg('Нет связи с базой продуктов — проверь интернет или добавь продукт вручную')}}
+
+/* ---------- своё блюдо из продуктов ---------- */
+function recipeTot(rc){return rc.items.reduce((a,x)=>({g:a.g+x.g,k:a.k+x.k,p:a.p+x.p,f:a.f+x.fa,c:a.c+x.c}),{g:0,k:0,p:0,f:0,c:0})}
+function riCalc(){const c=S.fsheet?.recipe?.cur;if(!c)return'';const g=num(c.g),m=macros(c.fd,g);return g>0?`${R(m.k)} ккал · Б ${fmt(m.p)} · Ж ${fmt(m.fa)} · У ${fmt(m.c)}`:'Впиши вес в граммах'}
+function recipeView(fs,q){const rc=fs.recipe;const o={search:false,title:'Своё блюдо',body:'',foot:''};
+  if(rc.adding){o.title='Продукт в блюдо';o.search=true;const list=q?allFoods().filter(f=>!f.rec&&f.n.toLowerCase().includes(q)):recentFoods().map(x=>x.fd).filter(f=>!f.rec);
+    o.body=list.length?list.map(f=>foodRow(f,0,!!q)).join(''):`<div class="empty-chart" style="margin-top:12px">${q?'Нет такого продукта':'Начни вводить название: яйцо, молоко, сыр…'}</div>`}
+  else if(rc.cur){const fd=rc.cur.fd;o.title=fd.n;const q1=[];if(fd.u)q1.push([fd.ug,`1 ${fd.u} · ${fd.ug} г`]);for(const g of[20,50,100,150,200])if(!q1.some(x=>x[0]===g))q1.push([g,g+' г']);
+    o.body=`<div style="display:flex;flex-direction:column;gap:14px;padding-top:10px"><span class="muted" style="font-size:13px">на 100 г: ${R(fd.k)} ккал, Б ${fmt(fd.p)}, Ж ${fmt(fd.f)}, У ${fmt(fd.c)}</span>
+     <label class="field"><span>Сколько кладёшь, г</span><div class="gin"><input class="in tnum" id="ri-g" data-f="rg" inputmode="decimal" value="${esc(rc.cur.g)}" autocomplete="off" enterkeyhint="done"><span class="muted">г</span></div></label>
+     <div class="qg">${q1.map(([g,n])=>`<button data-a="rqg" data-g="${g}" class="${num(rc.cur.g)===g?'on':''}">${esc(n)}</button>`).join('')}</div>
+     <div class="calc" id="ri-calc">${esc(riCalc())}</div></div>`;
+    o.foot=`<button class="btn primary block" data-a="riadd">Добавить в блюдо</button>`}
+  else{const t=recipeTot(rc);
+    o.body=`<div style="display:flex;flex-direction:column;gap:12px;padding-top:10px"><label class="field"><span>Название блюда</span><input class="in" id="rc-n" data-f="rn" value="${esc(rc.n)}" placeholder="Например: мой омлет" autocomplete="off"></label>
+     <span class="muted" style="font-size:13px">Добавь продукты, из которых готовишь, с весом. Блюдо сохранится и потом добавляется одной кнопкой.</span>
+     ${rc.items.map((x,i)=>`<div class="row between" style="padding:8px 0;border-top:1px solid var(--line);flex-wrap:nowrap"><span class="grow">${esc(x.n)}<br><span class="muted tnum" style="font-size:13px">${R(x.g)} г · ${R(x.k)} ккал</span></span><button class="icon-btn" data-a="ridel" data-i="${i}" aria-label="Убрать из блюда">${ICON.x}</button></div>`).join('')}
+     <button class="btn soft" data-a="riadd0">+ Продукт в блюдо</button>
+     ${rc.items.length?`<div class="calc">Всего ${R(t.g)} г: ${R(t.k)} ккал · Б ${fmt(t.p)} · Ж ${fmt(t.f)} · У ${fmt(t.c)}</div>
+     <label class="field"><span>На сколько порций делишь</span><input class="in tnum" id="rc-por" data-f="rpor" inputmode="numeric" value="${esc(rc.por||'1')}"></label>`:''}</div>`;
+    o.foot=rc.items.length?`<button class="btn primary block" data-a="rcsave">Сохранить блюдо</button>`:''}
+  return o}
+function saveRecipe(){const rc=S.fsheet.recipe,n=String(rc.n||'').trim();if(!n){toast('Впиши название блюда');$('#rc-n')?.focus();return}
+  const t=recipeTot(rc);if(!t.g)return;const por=Math.max(1,Math.round(num(rc.por)||1));
+  let vg=0,jk=0;for(const x of rc.items){const fd=foodById(x.id);if(!fd)continue;if(fd.cat==='veg'||fd.cat==='fruit')vg+=x.g;if(fd.j)jk+=x.k}
+  const fd={id:'cf_r'+Date.now().toString(36),n,cat:'meal',k:R(t.k/t.g*100),p:r1(t.p/t.g*100),f:r1(t.f/t.g*100),c:r1(t.c/t.g*100),u:'порция',ug:R(t.g/por),my:1,rec:rc.items.map(x=>({id:x.id,n:x.n,g:x.g}))};
+  if(vg/t.g>0.1)fd.v=r1(vg/t.g);if(t.k&&jk/t.k>0.5)fd.j=1;
+  S.profile.foods=(S.profile.foods||[]).concat(fd);mirror();S.fsheet.recipe=null;toast('Блюдо сохранено: '+n);pickFood(fd,fd.ug)}
 
 /* --- прогресс --- */
 function progressView(){
@@ -1047,11 +1253,13 @@ function progressView(){
   const recs=ids.slice(0,10).map(id=>{const ex=exById(id),h=exHistory(id),b=h.reduce((a,x)=>x.v>a.v?x:a,h[0]);return`<tr><td>${esc(ex?.n||id)}</td><td class="num">${num(b.best.w)?fmt(num(b.best.w))+'×':''}${num(b.best.r)}</td><td class="num">${dShort(b.d)}</td></tr>`}).join('');
   const ws=(p.weights||[]).map(x=>({d:x.d,v:x.kg}));
   return`<div class="hero"><span class="label">Прогресс</span><h1>Графики и рекорды</h1></div>
+  ${reportSection()}
   <section class="card"><h2>Сила</h2>${exBlock}</section>
   <section class="card"><h2>Тоннаж по неделям</h2><span class="muted" style="font-size:13px">Сумма «вес × повторы» за неделю, ${bars.at(-1).v>=1000?'т':'кг'}. Оранжевая — текущая.</span>${barChart(bars)}</section>
   <section class="card"><div><h2>Подходы на мышцы за 7 дней</h2><span class="muted" style="font-size:13px">Зелёная зона — норма для уровня «${lv.n.toLowerCase()}»: ${lv.v[0]}–${lv.v[1]} подходов. Вспомогательная работа считается за половину.</span></div><div class="gbars">${gb}</div></section>
   <section class="card"><div class="row between"><h2>Вес тела</h2><span class="muted tnum">${fmt(p.w)} кг</span></div>${lineChart(ws,'кг')}
    <div class="row"><input class="in tnum grow" id="bw-in" inputmode="decimal" placeholder="Вес сегодня, кг" style="max-width:180px"><button class="btn soft" data-a="logweight">Записать</button></div></section>
+  ${measCard()}${photoCard()}
   ${recs?`<section class="card"><h2>Личные рекорды</h2><div style="overflow-x:auto"><table class="t"><thead><tr><th>Упражнение</th><th style="text-align:right">Подход</th><th style="text-align:right">Когда</th></tr></thead><tbody>${recs}</tbody></table></div></section>`:''}`;
 }
 
@@ -1110,12 +1318,12 @@ const A={
   tab(el){S.view=el.dataset.v;S.confirm=null;S.io=null;S.fsheet=null;if(S.view==='food')S.fdate=today();lsSet(LSV,S.view);render();scrollTo(0,0)},
   start(el){startWorkout(el.dataset.id)},
   open(el){const w=S.workouts.find(x=>x.id===el.dataset.id);if(!w)return;
-    S.draft={id:w.id,date:w.date,name:w.name,started:Date.now(),existing:true,items:w.items.map(it=>({ex:it.ex,lo:it.lo||repRange(it.ex)[0],hi:it.hi||repRange(it.ex)[1],sets:it.sets.map(s=>({w:s.w?String(s.w).replace('.',','):'',r:String(s.r),done:true}))}))};
+    S.draft={id:w.id,date:w.date,name:w.name,feel:w.feel||0,note:w.note||'',started:Date.now(),existing:true,items:w.items.map(it=>({ex:it.ex,lo:it.lo||repRange(it.ex)[0],hi:it.hi||repRange(it.ex)[1],sets:it.sets.map(s=>({w:s.w?String(s.w).replace('.',','):'',r:String(s.r),done:true}))}))};
     render();scrollTo(0,0)},
   showall(){S.showAll=!S.showAll;render()},
   setdone(el){const i=+el.dataset.i,j=+el.dataset.j,it=S.draft.items[i],s=it.sets[j];s.done=!s.done;
     if(s.done&&!String(s.r).trim()){s.r=String(it.lo);const r=$(`#r-${i}-${j}`);if(r)r.value=s.r}
-    el.closest('.set').classList.toggle('done',s.done);el.setAttribute('aria-pressed',s.done);saveDraft();
+    el.closest('.set').classList.toggle('done',s.done);el.setAttribute('aria-pressed',s.done);saveDraft();{const h=$('#hp-'+i);if(h)h.innerHTML=exHelp(i)}
     if(s.done&&!S.draft.existing){const ex=exById(it.ex);startTimer(S.profile.goal==='strength'&&ex?.c?180:ex?.c?120:75)}},
   setadd(el){const it=S.draft.items[+el.dataset.i];const l=it.sets.at(-1);it.sets.push({w:l?l.w:'',r:'',done:false});saveDraft();render()},
   setdel(el){const it=S.draft.items[+el.dataset.i];it.sets.splice(+el.dataset.j,1);saveDraft();render()},
@@ -1138,14 +1346,36 @@ const A={
     for(const e of src)S.food.push(Object.assign({},e,{id:fid(),d}));mirror();toast(`${MEALS[m]}: скопировано ${src.length} ${plural(src.length,'продукт','продукта','продуктов')}`);render()},
   fedit(el){const e=S.food.find(x=>x.id===el.dataset.id);if(!e)return;S.fsheet={d:e.d,m:e.m,q:'',cat:null,fd:entryFood(e),g:fmt(e.g),edit:e.id};S.confirm=null;render()},
   fcat(el){S.fsheet.cat=el.dataset.c;render()},
-  fpick(el){const fd=foodById(el.dataset.id);if(fd)pickFood(fd,num(el.dataset.g))},
-  fback(){const fs=S.fsheet;if(fs.custom)fs.custom=false;else if(fs.fd){if(fs.edit){S.fsheet=null}else fs.fd=null}else fs.cat=null;S.confirm=null;render()},
+  fpick(el){const fd=foodById(el.dataset.id);if(!fd)return;const rc=S.fsheet.recipe;
+    if(rc?.adding){rc.cur={fd,g:String(fd.ug||100)};rc.adding=false;S.fsheet.q='';render();const i=$('#ri-g');if(i){i.focus();i.select()}return}
+    pickFood(fd,num(el.dataset.g))},
+  fback(){const fs=S.fsheet;if(fs.scan){fs.scan=false;stopScan()}else if(fs.recipe){const rc=fs.recipe;if(rc.adding){rc.adding=false;fs.q=''}else if(rc.cur)rc.cur=null;else fs.recipe=null}
+    else if(fs.custom){fs.custom=false;fs.bc=null}else if(fs.fd){if(fs.edit){S.fsheet=null}else fs.fd=null}else fs.cat=null;S.confirm=null;render()},
   fmeal(el){S.fsheet.m=el.dataset.m;document.querySelectorAll('[data-a="fmeal"]').forEach(b=>b.classList.toggle('on',b===el))},
   fqg(el){S.fsheet.g=el.dataset.g;const i=$('#fs-g');if(i)i.value=el.dataset.g;updFoodCalc()},
   fsave(){saveFoodEntry()},
   fdel(){if(S.confirm!=='fdel'){S.confirm='fdel';refreshSheet();return}const id=S.fsheet.edit;S.food=S.food.filter(e=>e.id!==id);del(id);S.fsheet=null;S.confirm=null;toast('Удалено');render()},
   fcustom(){S.fsheet.custom=true;render();$('#cf-n')?.focus()},
   fcsave(){saveCustomFood()},
+  water(el){const d=S.fdate||today();setDay(d,{w:Math.max(0,num(dayLog(d).w)+(+el.dataset.n))});render()},
+  snooze(){lsSet('zhj.snooze',shiftD(today(),2));render()},
+  repseen(el){lsSet('zhj.repSeen',el.dataset.w);render()},
+  repw(el){const cur=weekKey(today());let w=shiftD(S.repW||shiftD(cur,-7),+el.dataset.n);if(w>cur)w=cur;S.repW=w;render()},
+  measure(){const e={d:today()};let ok=0;for(const k in MEAS){const v=num($('#m-'+k)?.value);if(!v)continue;if(v<10||v>250){toast(`Проверь «${MEAS[k]}»: нужны сантиметры`);return}e[k]=v;ok++}
+    if(!ok){toast('Впиши хотя бы один замер');return}const p=S.profile,old=(p.meas||[]).find(m=>m.d===e.d);
+    p.meas=(p.meas||[]).filter(m=>m.d!==e.d).concat(Object.assign({},old,e)).sort((a,b)=>a.d.localeCompare(b.d));saveProfile();toast('Замеры записаны');render()},
+  phadd(){$('#ph-file')?.click()},
+  phdel(el){const id=el.dataset.id;if(S.confirm!=='ph'+id)return armConfirm('ph'+id);IDB.del(id).catch(()=>{});S.photos=S.photos.filter(x=>x.id!==id);del(id);S.confirm=null;toast('Фото удалено');render()},
+  feel(el){const v=+el.dataset.v;S.draft.feel=S.draft.feel===v?0:v;saveDraft();document.querySelectorAll('[data-a="feel"]').forEach(b=>b.classList.toggle('on',+b.dataset.v===S.draft.feel))},
+  fscan(){Object.assign(S.fsheet,{scan:true,scanMsg:''});render();startScan()},
+  bcfind(){lookupBarcode($('#bc-in')?.value)},
+  frecipe(){S.fsheet.recipe={n:S.fsheet.q||'',items:[],por:'1'};S.fsheet.q='';render()},
+  riadd0(){S.fsheet.recipe.adding=true;S.fsheet.q='';render();$('#fs-q')?.focus()},
+  rqg(el){const c=S.fsheet.recipe.cur;c.g=el.dataset.g;const i=$('#ri-g');if(i)i.value=c.g;const k=$('#ri-calc');if(k)k.textContent=riCalc();document.querySelectorAll('[data-a="rqg"]').forEach(b=>b.classList.toggle('on',b===el))},
+  riadd(){const rc=S.fsheet.recipe,c=rc.cur,g=num(c.g);if(g<=0||g>5000){toast('Впиши вес в граммах');return}
+    rc.items.push(Object.assign({id:c.fd.id,n:c.fd.n,g},macros(c.fd,g)));rc.cur=null;render()},
+  ridel(el){S.fsheet.recipe.items.splice(+el.dataset.i,1);render()},
+  rcsave(){saveRecipe()},
   pfsave(el){saveProfileForm(el.closest('form'))},
   finish(){finishWorkout()},
   cancel(){if(S.confirm!=='cancel')return armConfirm('cancel');
@@ -1162,12 +1392,12 @@ const A={
     if(navigator.clipboard?.writeText)navigator.clipboard.writeText(v).then(()=>{markExported();toast('Скопировано')},sel);else sel()},
   download(){const blob=new Blob([exportJSON()],{type:'application/json'});const a=document.createElement('a');
     a.href=URL.createObjectURL(blob);a.download=exportName();document.body.appendChild(a);a.click();
-    setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},2000);markExported();toast('Файл сохранён в «Загрузки»: '+exportName())},
+    setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},2000);markExported();render();toast('Файл сохранён в «Загрузки»: '+exportName())},
   async share(){try{const f=new File([exportJSON()],exportName(),{type:'application/json'});await navigator.share({files:[f],title:'Тренировки'});markExported();render()}catch(e){if(e?.name!=='AbortError')toast('Не получилось отправить — используй «Сохранить в файл»')}},
   pickfile(){$('#io-file')?.click()},
   doimport(){importData($('#io-in').value)},
   reset(){if(S.confirm!=='reset')return armConfirm('reset');
-    S.profile=null;S.workouts=[];S.food=[];S.deleted=[];S.draft=null;S.confirm=null;saveDraft();mirror();render()}
+    S.profile=null;S.workouts=[];S.food=[];S.days={};for(const ph of S.photos)IDB.del(ph.id).catch(()=>{});S.photos=[];S.deleted=[];S.draft=null;S.confirm=null;saveDraft();mirror();render()}
 };
 document.addEventListener('click',e=>{const el=e.target.closest('[data-a]');if(!el)return;const f=A[el.dataset.a];if(f){if(el.dataset.a!=='closesheet')e.preventDefault();f(el,e)}});
 document.addEventListener('input',e=>{const el=e.target,f=el.dataset?.f;if(!f)return;
@@ -1176,7 +1406,16 @@ document.addEventListener('input',e=>{const el=e.target,f=el.dataset?.f;if(!f)re
   else if(f==='sq'){S.sheet.q=el.value;refreshSheet();$('#sheet-b').scrollTop=0}
   else if(f==='fq'&&S.fsheet){S.fsheet.q=el.value;refreshSheet();$('#sheet-b').scrollTop=0}
   else if(f==='fg'&&S.fsheet){S.fsheet.g=el.value;updFoodCalc()}
+  else if(f==='rn'&&S.fsheet?.recipe)S.fsheet.recipe.n=el.value;
+  else if(f==='rpor'&&S.fsheet?.recipe)S.fsheet.recipe.por=el.value;
+  else if(f==='rg'&&S.fsheet?.recipe?.cur){S.fsheet.recipe.cur.g=el.value;const k=$('#ri-calc');if(k)k.textContent=riCalc();document.querySelectorAll('[data-a="rqg"]').forEach(b=>b.classList.toggle('on',num(b.dataset.g)===num(el.value)))}
+  else if(f==='note'&&S.draft){S.draft.note=el.value;saveDraft()}
+  if(f==='w'&&S.draft){const h=$('#hp-'+el.dataset.i);if(h)h.innerHTML=exHelp(+el.dataset.i)}
 });
+document.addEventListener('change',e=>{const t=e.target,ff=t.dataset?.f;
+  if(ff==='steps'||ff==='cardio'){const v=Math.max(0,Math.round(num(t.value)));setDay(S.fdate||today(),ff==='steps'?{st:v}:{cm:v});render()}
+  if(ff==='meask'){S.measK=t.value;render()}
+  if(t.id==='ph-file'){const file=t.files?.[0];t.value='';if(file)addPhoto(file)}});
 document.addEventListener('change',e=>{if(e.target.dataset?.f==='progex'){S.progEx=e.target.value;render()}
   if(e.target.id==='io-file'){const file=e.target.files?.[0];if(!file)return;const rd=new FileReader();rd.onload=()=>importData(String(rd.result||''));rd.onerror=()=>toast('Не удалось прочитать файл');rd.readAsText(file);e.target.value=''}});
 function canShareFile(){try{return!!(navigator.canShare&&navigator.canShare({files:[new File(['{}'],'t.json',{type:'application/json'})]}))}catch{return false}}
@@ -1196,13 +1435,13 @@ function addCustom(){
   toast('Добавлено: '+n+'. Теперь оно есть в группе «'+GROUPS[g]+'»');
   const exs=document.querySelectorAll('.ex');exs[exs.length-1]?.scrollIntoView({block:'start'});
 }
-document.addEventListener('keydown',e=>{if(e.key==='Escape'&&(S.sheet||S.fsheet)){S.sheet=null;S.fsheet=null;render()}if(e.key==='Enter'&&e.target.id==='fs-g'){e.preventDefault();saveFoodEntry()}if(e.key==='Enter'&&e.target.id==='cx-n'){e.preventDefault();addCustom()}});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&(S.sheet||S.fsheet)){S.sheet=null;S.fsheet=null;render()}if(e.key==='Enter'&&e.target.id==='fs-g'){e.preventDefault();saveFoodEntry()}if(e.key==='Enter'&&e.target.id==='bc-in'){e.preventDefault();lookupBarcode(e.target.value)}if(e.key==='Enter'&&e.target.id==='ri-g'){e.preventDefault();A.riadd()}if(e.key==='Enter'&&e.target.id==='cx-n'){e.preventDefault();addCustom()}});
 
 /* ---------- старт ---------- */
 (function boot(){
-  const saved=lsGet(LS);if(saved){S.profile=saved.profile||null;S.workouts=Array.isArray(saved.workouts)?saved.workouts:[];S.deleted=Array.isArray(saved.deleted)?saved.deleted:[];S.food=Array.isArray(saved.food)?saved.food:[];sortW()}
+  const saved=lsGet(LS);if(saved){S.profile=saved.profile||null;S.workouts=Array.isArray(saved.workouts)?saved.workouts:[];S.deleted=Array.isArray(saved.deleted)?saved.deleted:[];S.food=Array.isArray(saved.food)?saved.food:[];S.days=saved.days&&typeof saved.days==='object'?saved.days:{};sortW()}
   S.draft=lsGet(LSD);const v=lsGet(LSV);if(['today','food','progress','tips','profile'].includes(v))S.view=v;
-  render();initLocal();
+  render();initLocal();loadPhotos();
   try{navigator.storage?.persist?.()}catch{}
 })();
 </script>
