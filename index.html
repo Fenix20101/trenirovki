@@ -252,7 +252,7 @@ textarea.in{min-height:120px;font-family:ui-monospace,Consolas,monospace;font-si
 <script>
 "use strict";
 /* ---------- справочники ---------- */
-const GROUPS={chest:'Грудь',back:'Спина',quads:'Квадрицепсы',hams:'Задняя бедра и ягодицы',shoulders:'Плечи',biceps:'Бицепс',triceps:'Трицепс',calves:'Икры',core:'Пресс и кор'};
+const GROUPS={chest:'Грудь',back:'Спина',quads:'Квадрицепсы',hams:'Задняя бедра и ягодицы',adductors:'Внутренняя поверхность бедра',shoulders:'Плечи',biceps:'Бицепс',triceps:'Трицепс',calves:'Икры',core:'Пресс и кор'};
 const EX=[
  {id:'bench',n:'Жим штанги лёжа',g:'chest',s:{triceps:.5,shoulders:.5},c:1},
  {id:'incline_db',n:'Жим гантелей на наклонной',g:'chest',s:{shoulders:.5,triceps:.5},c:1},
@@ -267,11 +267,14 @@ const EX=[
  {id:'db_row',n:'Тяга гантели одной рукой',g:'back',s:{biceps:.5},c:1},
  {id:'squat',n:'Приседания со штангой',g:'quads',s:{hams:.5},c:1,big:1},
  {id:'leg_press',n:'Жим ногами',g:'quads',s:{hams:.5},c:1,big:1},
+ {id:'hack_squat',n:'Приседания в гакк-машине',g:'quads',s:{hams:.5},c:1,big:1},
  {id:'lunges',n:'Выпады с гантелями',g:'quads',s:{hams:.5},c:1},
  {id:'leg_ext',n:'Разгибания ног',g:'quads',c:0},
  {id:'rdl',n:'Румынская тяга',g:'hams',s:{back:.5},c:1,big:1},
  {id:'leg_curl',n:'Сгибания ног',g:'hams',c:0},
  {id:'hip_thrust',n:'Ягодичный мост со штангой',g:'hams',c:1,big:1},
+ {id:'hip_abduction_machine',n:'Разведение ног в тренажёре',g:'hams',c:0},
+ {id:'hip_adduction_machine',n:'Сведение ног в тренажёре',g:'adductors',c:0},
  {id:'ohp',n:'Жим штанги стоя',g:'shoulders',s:{triceps:.5},c:1},
  {id:'db_press',n:'Жим гантелей сидя',g:'shoulders',s:{triceps:.5},c:1},
  {id:'lat_raise',n:'Махи гантелями в стороны',g:'shoulders',c:0},
@@ -617,7 +620,7 @@ function buildTips(){
     else if(pull>push*1.8)add('add','Добавь жимы',`Тяг ${fmt(pull)} подходов, жимов ${fmt(push)}. Для баланса добавь жим лёжа или жим гантелей на наклонной.`);
   }
   if(g14.quads+g14.hams>=8&&g14.quads>g14.hams*2.2)add('add','Подтяни заднюю поверхность бедра',`Квадрицепсы: ${fmt(g14.quads)} подходов, задняя бедра и ягодицы: ${fmt(g14.hams)}. Добавь румынскую тягу или сгибания ног — это ещё и защита коленей.`);
-  const legW=W.find(w=>w.items.some(it=>['quads','hams'].includes(exById(it.ex)?.g)));
+  const legW=W.find(w=>w.items.some(it=>['quads','hams','adductors'].includes(exById(it.ex)?.g)));
   if(W.length>=3&&(!legW||daysAgo(legW.date)>=10))add('add','Давно не было ног',`${legW?`Последний раз ${daysAgo(legW.date)} дн. назад.`:'В журнале нет упражнений на ноги.'} Ноги — самые большие мышцы, без них общий прогресс и обмен веществ хуже. Поставь присед или жим ногами в ближайшую тренировку.`);
   const coreW=W.find(w=>w.items.some(it=>exById(it.ex)?.g==='core'));
   if(W.length>=4&&(!coreW||daysAgo(coreW.date)>=14))add('add','Добавь пресс и кор','Планка или подъёмы ног в висе по 2–3 подхода в конце двух тренировок в неделю. Крепкий кор — стабильнее присед и становая.');

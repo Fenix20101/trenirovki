@@ -1,5 +1,5 @@
 // Кэш, чтобы приложение открывалось без интернета (например, в зале).
-const CACHE = 'trenirovki-v4';
+const CACHE = 'trenirovki-v5';
 const CORE = ['./', './index.html', './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {
