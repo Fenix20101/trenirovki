@@ -291,7 +291,7 @@ const EX=[
  {id:'db_row',n:'Тяга гантели одной рукой',g:'back',s:{biceps:.5},c:1},
  {id:'chinup',n:'Подтягивания обратным хватом',g:'back',c:1,bw:1},
  {id:'neutral_pullup',n:'Подтягивания нейтральным хватом',g:'back',c:1,bw:1},
- {id:'assisted_pullup',n:'Подтягивания в гравитроне',g:'back',c:1},
+ {id:'assisted_pullup',n:'Подтягивания в гравитроне',g:'back',c:1,assisted:true},
  {id:'close_lat_pd',n:'Тяга верхнего блока узким хватом',g:'back',c:1},
  {id:'one_arm_lat_pd',n:'Тяга верхнего блока одной рукой',g:'back',c:1},
  {id:'chest_supported_row',n:'Тяга гантелей с упором грудью',g:'back',c:1},
@@ -465,7 +465,7 @@ const EX=[
  {id:'db_kickback',n:'Разгибание руки с гантелью в наклоне',g:'triceps',c:0},
  {id:'close_grip_bench',n:'Жим штанги лёжа узким хватом',g:'triceps',c:1},
  {id:'diamond_pushup',n:'Отжимания узким хватом',g:'triceps',c:1,bw:1},
- {id:'assisted_dip',n:'Отжимания на брусьях в гравитроне',g:'triceps',c:1},
+ {id:'assisted_dip',n:'Отжимания на брусьях в гравитроне',g:'triceps',c:1,assisted:true},
  {id:'machine_dip',n:'Жим вниз в тренажёре на трицепс',g:'triceps',c:1},
  {id:'db_skullcrusher',n:'Французский жим с гантелями лёжа',g:'triceps',c:0},
  {id:'kb_skullcrusher',n:'Французский жим с гирей лёжа',g:'triceps',c:0},
@@ -728,8 +728,17 @@ const inc=ex=>ex?.big?5:2.5;
 const round25=w=>Math.round(w/2.5)*2.5;
 const doneSets=it=>it.sets.filter(s=>num(s.r)>0);
 const countSets=w=>w.items.reduce((a,it)=>a+doneSets(it).length,0);
-const tonnage=w=>w.items.reduce((a,it)=>a+doneSets(it).reduce((b,s)=>b+num(s.w)*num(s.r),0),0);
-const setMetric=(ex,s)=>(ex?.bw&&!num(s.w))?num(s.r):e1rm(num(s.w),num(s.r));
+function bodyWeightOn(date){
+  const weights=(S.profile?.weights||[]).filter(x=>num(x.kg)>0);
+  return num(weights.filter(x=>x.d<=date).at(-1)?.kg ?? weights[0]?.kg ?? S.profile?.w);
+}
+const setLoad=(ex,s,bw)=>ex?.assisted?Math.max(0,bw-Math.max(0,num(s.w))):num(s.w);
+const tonnage=w=>w.items.reduce((a,it)=>{
+  const ex=exById(it.ex),bw=ex?.assisted?bodyWeightOn(w.date):0;
+  return a+doneSets(it).reduce((b,s)=>b+setLoad(ex,s,bw)*num(s.r),0);
+},0);
+const setMetric=(ex,s,bw)=>(ex?.bw&&!num(s.w))?num(s.r):e1rm(setLoad(ex,s,bw),num(s.r));
+const setText=(ex,s)=>ex?.assisted?`${fmt(Math.max(0,num(s.w)))} кг подд. × ${num(s.r)}`:`${num(s.w)?fmt(num(s.w))+'×':''}${num(s.r)}`;
 const metricUnit=ex=>ex?.bw?(ex.u||'повт.'):'кг';
 
 /* ---------- хранилище: только это устройство, перенос — файлом ---------- */
@@ -806,6 +815,15 @@ function lastSession(exId,skipId){
 function suggest(exId,lo,hi,skipId){
   const last=lastSession(exId,skipId);if(!last)return null;
   const ex=exById(exId);const sets=last.sets;
+  if(ex?.assisted){
+    const support=Math.min(...sets.map(s=>Math.max(0,num(s.w))));
+    const reps=sets.filter(s=>Math.max(0,num(s.w))===support).map(s=>num(s.r));
+    if(Math.min(...reps)>=hi&&support>0){
+      const next=Math.max(0,support-inc(ex));
+      return{kind:'up',w:next,text:`Достигнут верх диапазона. Можно выбрать меньшую поддержку, например ${fmt(next)} кг, если сохраняется техника.`};
+    }
+    return{kind:'same',w:support,text:`Прошлый раз минимальная поддержка — ${fmt(support)} кг. Выбирай поддержку, с которой получается выполнить подход с хорошей техникой.`};
+  }
   const topW=Math.max(...sets.map(s=>num(s.w)));const work=sets.filter(s=>num(s.w)===topW);
   const minR=Math.min(...work.map(s=>num(s.r))),maxR=Math.max(...work.map(s=>num(s.r)));
   const u=ex?.u||'повт.';
@@ -820,8 +838,9 @@ function suggest(exId,lo,hi,skipId){
 function exHistory(id){
   const ex=exById(id);const out=[];
   for(const w of S.workouts){const it=w.items.find(i=>i.ex===id);if(!it)continue;const ds=doneSets(it);if(!ds.length)continue;
-    let best=ds[0];for(const s of ds)if(setMetric(ex,s)>setMetric(ex,best))best=s;
-    out.push({d:w.date,v:setMetric(ex,best),best,sets:ds,top:Math.max(...ds.map(s=>num(s.w)))})}
+    const bw=ex?.assisted?bodyWeightOn(w.date):0;
+    let best=ds[0];for(const s of ds)if(setMetric(ex,s,bw)>setMetric(ex,best,bw))best=s;
+    out.push({d:w.date,v:setMetric(ex,best,bw),best,sets:ds})}
   return out.reverse();
 }
 function usedExIds(days=3650){const c={};for(const w of S.workouts){if(daysAgo(w.date)>=days)continue;for(const it of w.items)if(doneSets(it).length)c[it.ex]=(c[it.ex]||0)+1}
@@ -843,8 +862,9 @@ function nutrition(p){
 }
 function prsOf(w){ // рекорды, поставленные в тренировке w
   const out=[];for(const it of w.items){const ex=exById(it.ex);const ds=doneSets(it);if(!ds.length)continue;
-    const best=Math.max(...ds.map(s=>setMetric(ex,s)));let prev=0,had=false;
-    for(const o of S.workouts){if(o.id===w.id||o.date>w.date||(o.date===w.date&&o.id>w.id))continue;const oi=o.items.find(i=>i.ex===it.ex);if(!oi)continue;for(const s of doneSets(oi)){had=true;prev=Math.max(prev,setMetric(ex,s))}}
+    const bw=ex?.assisted?bodyWeightOn(w.date):0;
+    const best=Math.max(...ds.map(s=>setMetric(ex,s,bw)));let prev=0,had=false;
+    for(const o of S.workouts){if(o.id===w.id||o.date>w.date||(o.date===w.date&&o.id>w.id))continue;const oi=o.items.find(i=>i.ex===it.ex);if(!oi)continue;const oldBw=ex?.assisted?bodyWeightOn(o.date):0;for(const s of doneSets(oi)){had=true;prev=Math.max(prev,setMetric(ex,s,oldBw))}}
     if(had&&best>prev+0.01)out.push(ex?.n||it.ex)}
   return out}
 
@@ -1052,12 +1072,12 @@ function editorView(){
   ${S.customForm?customFormView(S.customForm):''}
   ${d.items.map((it,i)=>{const ex=exById(it.ex)||{n:it.ex,g:'core'};const last=lastSession(it.ex,d.existing?d.id:null);const sg=suggest(it.ex,it.lo,it.hi,d.existing?d.id:null);const u=ex.u||'повт';
    return`<div class="ex"><div class="ex-h"><div><h3>${esc(ex.n)}</h3><div class="ex-meta">${esc(GROUPS[ex.g]||'')} · цель ${it.lo}–${it.hi} ${u}</div></div><button class="icon-btn" data-a="exdel" data-i="${i}" aria-label="Убрать упражнение">${ICON.x}</button></div>
-    ${last?`<div class="ex-meta tnum">Прошлый раз, ${dShort(last.date)}: ${last.sets.map(s=>`${num(s.w)?fmt(num(s.w))+'×':''}${num(s.r)}`).join(' · ')}</div>`:'<div class="ex-meta">Первый раз — выбери вес с запасом 2–3 повтора.</div>'}
+    ${last?`<div class="ex-meta tnum">Прошлый раз, ${dShort(last.date)}: ${last.sets.map(s=>setText(ex,s)).join(' · ')}</div>`:`<div class="ex-meta">${ex.assisted?'Укажи поддержку тренажёра. Чем она больше, тем легче подход.':'Первый раз — выбери вес с запасом 2–3 повтора.'}</div>`}
     ${sg&&!d.existing?`<div class="hint ${sg.kind}">${esc(sg.text)}</div>`:''}
     <div id="hp-${i}">${exHelp(i)}</div>
-    <div class="sethead"><span>#</span><span>${ex.bw?'доп. кг':'кг'}</span><span></span><span>${u}</span><span>✓</span><span></span></div>
+    <div class="sethead"><span>#</span><span>${ex.assisted?'Подд. кг':ex.bw?'доп. кг':'кг'}</span><span></span><span>${u}</span><span>✓</span><span></span></div>
     <div class="sets">${it.sets.map((s,j)=>`<div class="set ${s.done?'done':''}"><span class="n">${j+1}</span>
-      <input class="in" id="w-${i}-${j}" data-f="w" data-i="${i}" data-j="${j}" inputmode="decimal" value="${esc(s.w)}" placeholder="${ex.bw?'0':'—'}" aria-label="Вес, подход ${j+1}">
+      <input class="in" id="w-${i}-${j}" data-f="w" data-i="${i}" data-j="${j}" inputmode="decimal" value="${esc(s.w)}" placeholder="${ex.bw||ex.assisted?'0':'—'}" aria-label="${ex.assisted?'Поддержка, кг':'Вес'}, подход ${j+1}">
       <span class="x">×</span>
       <input class="in" id="r-${i}-${j}" data-f="r" data-i="${i}" data-j="${j}" inputmode="numeric" value="${esc(s.r)}" placeholder="${it.lo}–${it.hi}" aria-label="Повторы, подход ${j+1}">
       <button class="ok" data-a="setdone" data-i="${i}" data-j="${j}" aria-label="Подход выполнен" aria-pressed="${!!s.done}">${ICON.check}</button>
@@ -1069,7 +1089,7 @@ function editorView(){
    <div class="row between"><button class="btn ghost danger" data-a="cancel">${S.confirm==='cancel'?(d.existing?'Точно удалить тренировку?':'Точно отменить?'):(d.existing?'Удалить тренировку':'Отменить')}</button>${d.existing?'<button class="btn ghost" data-a="close">Закрыть без изменений</button>':''}</div></div>`;
 }
 function newItem(id,n=3,prefill=true){
-  const[lo,hi]=repRange(id);const sg=prefill?suggest(id,lo,hi):null;const w=sg&&sg.w?String(sg.w).replace('.',','):'';
+  const[lo,hi]=repRange(id);const sg=prefill?suggest(id,lo,hi):null;const w=sg&&(sg.w||exById(id)?.assisted)?String(sg.w).replace('.',','):'';
   return{ex:id,lo,hi,sets:Array.from({length:n},()=>({w,r:'',done:false}))};
 }
 function repeatList(){ // последние непохожие тренировки — повторить набор упражнений
@@ -1144,7 +1164,8 @@ function customFormView(cf){ // форма своего упражнения —
     <button class="btn primary block" type="button" data-a="cxadd">Добавить в тренировку</button></div>`;
 }
 const pickRow=(e,sel,inDraft,showG)=>{const on=sel.includes(e.id),was=inDraft.has(e.id);const last=lastSession(e.id);
-  return`<button class="pick${on?' on':''}" data-a="pick" data-id="${esc(e.id)}" aria-pressed="${on}"><span class="box">${on?ICON.check:''}</span><span class="grow"><span>${esc(e.n)}</span><br><small>${showG?esc(GROUPS[e.g])+' · ':''}${was?'уже в тренировке':last?`прошлый раз ${dShort(last.date)}: ${fmt(Math.max(...last.sets.map(s=>num(s.w))))} кг`:e.c?'базовое':'изолирующее'}</small></span></button>`};
+  const lastLoad=last?(e.assisted?Math.min:Math.max)(...last.sets.map(s=>num(s.w))):0;
+  return`<button class="pick${on?' on':''}" data-a="pick" data-id="${esc(e.id)}" aria-pressed="${on}"><span class="box">${on?ICON.check:''}</span><span class="grow"><span>${esc(e.n)}</span><br><small>${showG?esc(GROUPS[e.g])+' · ':''}${was?'уже в тренировке':last?`прошлый раз ${dShort(last.date)}: ${fmt(lastLoad)} кг${e.assisted?' поддержки':''}`:e.c?'базовое':'изолирующее'}</small></span></button>`};
 
 /* ---------- питание ---------- */
 const R=n=>Math.round(n);
@@ -1429,7 +1450,7 @@ function platesTxt(w,bar=20){let side=(w-bar)/2;if(side<=0)return'';const out=[]
 function warmupTxt(ex,w){const bar=isBar(ex),steps=bar?[[0,10],[.4,5],[.6,3],[.8,2]]:[[.5,8],[.75,4]],out=[];
   for(const[k,r]of steps){let x=k?round25(w*k):20;if(bar&&x<20)x=20;if(x<=0||x>=w||out.some(o=>o[0]===x))continue;out.push([x,r])}
   return out.map(([x,r])=>`${fmt(x)}×${r}`).join(' · ')}
-function exHelp(i){const d=S.draft,it=d?.items[i],ex=it&&exById(it.ex);if(!ex||ex.bw)return'';
+function exHelp(i){const d=S.draft,it=d?.items[i],ex=it&&exById(it.ex);if(!ex||ex.bw||ex.assisted)return'';
   const w=num(it.sets.find(s=>num(s.w))?.w);if(!w)return'';const out=[];
   if(!d.existing&&ex.c&&w>=30&&!it.sets.some(s=>s.done)){const wu=warmupTxt(ex,w);if(wu)out.push(`Разминка: ${wu}`)}
   if(isBar(ex)&&w>20){const pl=platesTxt(w);if(pl)out.push(`Блины на сторону для ${fmt(w)} кг: ${pl} (гриф 20)`)}
@@ -1506,11 +1527,11 @@ function progressView(){
   let exBlock;
   if(!ids.length)exBlock=`<div class="empty-chart">Запиши первую тренировку — здесь появятся графики силы по каждому упражнению.</div>`;
   else{const ex=exById(S.progEx),h=exHistory(S.progEx),u=metricUnit(ex);
-    const best=h.reduce((a,b)=>b.v>a.v?b:a,h[0]);const old=h.filter(x=>daysAgo(x.d)>=28).at(-1);const ch=old?((h.at(-1).v-old.v)/old.v*100):null;
+    const best=h.reduce((a,b)=>b.v>a.v?b:a,h[0]);const old=h.filter(x=>daysAgo(x.d)>=28).at(-1);const ch=old?.v?((h.at(-1).v-old.v)/old.v*100):null;
     exBlock=`<label class="field"><span>Упражнение</span><select class="in" id="pg-ex" data-f="progex">${ids.map(id=>`<option value="${esc(id)}" ${id===S.progEx?'selected':''}>${esc(exById(id)?.n||id)}</option>`).join('')}</select></label>
-    <div class="stats"><div class="stat"><b>${fmt(best.v)}</b><small>${ex?.bw?'рекорд, '+u:'рекорд 1ПМ, кг'}</small></div><div class="stat"><b>${num(best.best.w)?fmt(num(best.best.w))+'×':''}${num(best.best.r)}</b><small>лучший подход</small></div><div class="stat"><b>${ch==null?h.length:(ch>=0?'+':'')+fmt(ch,0)+'%'}</b><small>${ch==null?plural(h.length,'тренировка','тренировки','тренировок'):'за 4 недели'}</small></div></div>
-    <div><span class="label">${ex?.bw?'Лучший подход, '+u:'Расчётный максимум на 1 раз (Эпли), кг'}</span>${lineChart(h.map(x=>({d:x.d,v:x.v})),u)}</div>
-    <div style="overflow-x:auto"><table class="t"><thead><tr><th>Дата</th><th>Подходы</th><th style="text-align:right">${ex?.bw?'Лучший':'1ПМ'}</th></tr></thead><tbody>${h.slice(-6).reverse().map(x=>`<tr><td style="white-space:nowrap">${dShort(x.d)}</td><td class="tnum">${x.sets.map(s=>`${num(s.w)?fmt(num(s.w))+'×':''}${num(s.r)}`).join(' · ')}</td><td class="num">${fmt(x.v)}</td></tr>`).join('')}</tbody></table></div>`}
+    <div class="stats"><div class="stat"><b>${fmt(best.v)}</b><small>${ex?.bw?'рекорд, '+u:'рекорд 1ПМ, кг'}</small></div><div class="stat"><b>${setText(ex,best.best)}</b><small>лучший подход</small></div><div class="stat"><b>${ch==null?h.length:(ch>=0?'+':'')+fmt(ch,0)+'%'}</b><small>${ch==null?plural(h.length,'тренировка','тренировки','тренировок'):'за 4 недели'}</small></div></div>
+    <div><span class="label">${ex?.assisted?'Расчётный 1ПМ по весу тела за вычетом поддержки, кг':ex?.bw?'Лучший подход, '+u:'Расчётный максимум на 1 раз (Эпли), кг'}</span>${lineChart(h.map(x=>({d:x.d,v:x.v})),u)}</div>
+    <div style="overflow-x:auto"><table class="t"><thead><tr><th>Дата</th><th>Подходы</th><th style="text-align:right">${ex?.bw?'Лучший':'1ПМ'}</th></tr></thead><tbody>${h.slice(-6).reverse().map(x=>`<tr><td style="white-space:nowrap">${dShort(x.d)}</td><td class="tnum">${x.sets.map(s=>setText(ex,s)).join(' · ')}</td><td class="num">${fmt(x.v)}</td></tr>`).join('')}</tbody></table></div>`}
   // недели
   const bars=[];const cur=parseD(weekKey(today()));
   for(let i=7;i>=0;i--){const d=new Date(cur);d.setDate(d.getDate()-7*i);const k=iso(d);const ws=S.workouts.filter(w=>weekKey(w.date)===k);bars.push({label:dShort(k).replace(/ \S+$/,m=>i===0||d.getDate()<=7?m:''),v:ws.reduce((a,w)=>a+tonnage(w),0),cur:i===0})}
@@ -1545,7 +1566,7 @@ function tipsView(){
 let aiCtl=null;
 function aiPrompt(){
   const p=S.profile,g=groupSets(7);
-  const log=S.workouts.filter(w=>daysAgo(w.date)<28).map(w=>`${w.date} «${w.name}»: `+w.items.map(it=>`${exById(it.ex)?.n||it.ex} ${doneSets(it).map(s=>`${num(s.w)}×${num(s.r)}`).join(',')}`).join('; ')).join('\n').slice(0,6000);
+  const log=S.workouts.filter(w=>daysAgo(w.date)<28).map(w=>`${w.date} «${w.name}»: `+w.items.map(it=>{const ex=exById(it.ex);return `${ex?.n||it.ex} ${doneSets(it).map(s=>setText(ex,s)).join(',')}`}).join('; ')).join('\n').slice(0,6000);
   return`Ты опытный тренер по силовым тренировкам. Сделай разбор тренировок человека на русском языке.
 Профиль: ${p.sex==='f'?'женщина':'мужчина'}, ${p.age} лет, рост ${p.h} см, вес ${p.w} кг. Цель: ${GOALS[p.goal]?.n}. Опыт: ${LEVELS[p.level]?.n} (${LEVELS[p.level]?.d}). Тренировок в неделю по плану: ${p.days}. Тренировки составляет сам, выбирая группы мышц и упражнения.
 Подходов на мышечные группы за 7 дней: ${Object.entries(g).map(([k,v])=>`${GROUPS[k]} ${fmt(v)}`).join(', ')}.
