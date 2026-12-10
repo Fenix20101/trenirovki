@@ -707,7 +707,7 @@ const plural=(n,a,b,c)=>{n=Math.abs(n)%100;const m=n%10;return n>10&&n<20?c:m===
 const tonFmt=kg=>kg>=1000?fmt(kg/1000,1)+' т':Math.round(kg)+' кг';
 
 /* ---------- состояние ---------- */
-const S={profile:null,workouts:[],view:'today',draft:null,progEx:null,showAll:false,sync:'local',
+const S={profile:null,workouts:[],view:'today',draft:null,progEx:null,showAll:false,backupOpen:false,sync:'local',
   food:[],days:{},photos:[],repW:null,measK:'waist',fdate:null,fsheet:null,sheet:null,confirm:null,timer:null,ai:{text:'',busy:false,err:'',note:''},sample:null,downloads:null,io:null};
 const LS='zhj.v1',LSD='zhj.draft',LSV='zhj.view';
 const lsGet=k=>{try{return JSON.parse(localStorage.getItem(k)||'null')}catch{return null}};
@@ -751,7 +751,7 @@ function initLocal(){
   if('serviceWorker' in navigator&&location.protocol.startsWith('http'))navigator.serviceWorker.register('sw.js').catch(()=>{});
 }
 function exportJSON(){return JSON.stringify({app:'trenirovki',v:2,exported:new Date().toISOString(),profile:S.profile,workouts:S.workouts,food:S.food,days:S.days,photos:S.photos,deleted:S.deleted})}
-const exportName=()=>`trenirovki-${today()}.json`;
+const exportName=(extension='json')=>`trenirovki-${today()}.${extension}`;
 function markExported(){lsSet('zhj.lastExport',today())}
 function importData(text){
   let d;try{d=JSON.parse(text)}catch{toast('Это не файл тренировок');return}
@@ -1024,14 +1024,20 @@ function profileView(){
   const bmiT=nu?(nu.bmi<18.5?'ниже нормы':nu.bmi<25?'норма':nu.bmi<30?'выше нормы':'ожирение'):'';
   return`<div class="hero"><span class="label">Профиль</span><h1>${esc(p.name)}</h1>
    <div class="muted">${p.sex==='f'?'Ж':'М'} · ${p.age} ${plural(p.age,'год','года','лет')} · ${p.h} см · ${fmt(p.w)} кг${nu?` · ИМТ ${fmt(nu.bmi)} (${bmiT})`:''}</div></div>
+  <section class="card" id="backup"><h2>Резервная копия</h2>
+   <button class="btn primary block" data-a="backup" aria-expanded="${!!S.backupOpen}" aria-controls="backup-options">Сохранить копию</button>
+   <div class="actions" id="backup-options" ${S.backupOpen?'':'hidden'}>
+    <button class="btn block" data-a="download">Скачать файл на телефон</button>
+    <button class="btn soft block" data-a="share">Поделиться файлом</button>
+    <p class="muted" style="margin:0;font-size:13px">Выбери Telegram, VK, MAX, WhatsApp, почту или другое приложение в меню телефона. Если меню недоступно, скачай копию и прикрепи её к сообщению.</p>
+   </div>
+  </section>
   <form id="pf" class="card"><h2>Данные</h2>${profileFields(p)}<button class="btn primary" type="button" data-a="pfsave">Сохранить</button></form>
   <section class="card" id="transfer"><h2>Перенос данных</h2>
    <p class="muted" style="margin:0;font-size:14px">Данные хранятся только в этом браузере. Чтобы перенести их на другое устройство, сохрани файл здесь и загрузи его там. Тренировки объединяются: ничего не задвоится и не потеряется. Последний раз файл сохранён: ${lsGet('zhj.lastExport')?dShort(lsGet('zhj.lastExport')):'ещё ни разу'}.</p>
    <div class="actions">
-    <button class="btn primary block" data-a="download">Сохранить в файл</button>
-    ${canShareFile()?'<button class="btn soft block" data-a="share">Отправить файл (Telegram, почта…)</button>':''}
     <button class="btn block" data-a="pickfile">Загрузить из файла</button>
-    <input type="file" id="io-file" accept=".json,application/json,text/plain" hidden>
+    <input type="file" id="io-file" accept=".json,.txt,application/json,text/plain" hidden>
    </div>
    <div class="row"><button class="btn sm ghost" data-a="export">Скопировать как текст</button><button class="btn sm ghost" data-a="import">Вставить текст</button></div>
    ${S.io==='export'?`<textarea class="in" id="io-out" readonly>${esc(exportJSON())}</textarea><button class="btn sm soft" data-a="copy">Скопировать</button>`:''}
@@ -1404,9 +1410,9 @@ function photoCard(){const ph=S.photos,f=ph[0],l=ph.at(-1);
 /* ---------- резервная копия и недельный отчёт ---------- */
 function backupCard(){
   if(!S.workouts.length&&!S.food.length)return'';const last=lsGet('zhj.lastExport'),sn=lsGet('zhj.snooze');
-  if(sn&&sn>today())return'';const ago=last?daysAgo(last):null;if(ago!=null&&ago<7)return'';const sh=canShareFile();
+  if(sn&&sn>today())return'';const ago=last?daysAgo(last):null;if(ago!=null&&ago<7)return'';
   return`<section class="card" style="border-color:var(--pr)"><div><h2>Сохрани резервную копию</h2><span class="muted" style="font-size:14px">${ago==null?'Копии ещё не было':`Последняя копия — ${ago} ${plural(ago,'день','дня','дней')} назад`}. Всё хранится только в браузере телефона: если его очистить, тренировки и питание пропадут. Отправь файл себе в Telegram или на почту.</span></div>
-   <div class="row"><button class="btn primary" data-a="${sh?'share':'download'}">${sh?'Отправить копию':'Сохранить копию'}</button><button class="btn ghost" data-a="snooze">Через 2 дня</button></div></section>`}
+   <div class="row"><button class="btn primary" data-a="backup">Сохранить копию</button><button class="btn ghost" data-a="snooze">Через 2 дня</button></div></section>`}
 function weekReport(ws){
   const p=S.profile,we=shiftD(ws,6),pws=shiftD(ws,-7),inW=d=>d>=ws&&d<=we,inP=d=>d>=pws&&d<ws;
   const W=S.workouts.filter(w=>inW(w.date)),P=S.workouts.filter(w=>inP(w.date));
@@ -1682,10 +1688,35 @@ const A={
   import(){S.io=S.io==='import'?null:'import';render()},
   copy(){const t=$('#io-out');const v=t.value;const sel=()=>{t.select();toast('Выделено — скопируй вручную')};
     if(navigator.clipboard?.writeText)navigator.clipboard.writeText(v).then(()=>{markExported();toast('Скопировано')},sel);else sel()},
-  download(){const blob=new Blob([exportJSON()],{type:'application/json'});const a=document.createElement('a');
-    a.href=URL.createObjectURL(blob);a.download=exportName();document.body.appendChild(a);a.click();
-    setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},2000);markExported();render();toast('Файл сохранён в «Загрузки»: '+exportName())},
-  async share(){try{const f=new File([exportJSON()],exportName(),{type:'application/json'});await navigator.share({files:[f],title:'Тренировки'});markExported();render()}catch(e){if(e?.name!=='AbortError')toast('Не получилось отправить — используй «Сохранить в файл»')}},
+  backup(){
+    const fromProfile=S.view==='profile';
+    S.backupOpen=!fromProfile||!S.backupOpen;
+    S.view='profile';lsSet(LSV,S.view);render();
+    const button=$('#backup [data-a="backup"]');
+    button?.focus({preventScroll:true});
+    if(!fromProfile)scrollTo(0,0);
+  },
+  download(){
+    const name=exportName();
+    const url=URL.createObjectURL(new Blob([exportJSON()],{type:'application/json'}));
+    const link=document.createElement('a');
+    link.href=url;link.download=name;
+    document.body.appendChild(link);link.click();link.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),60000);
+    markExported();render();toast('Начато скачивание '+name);
+  },
+  async share(){
+    const fallback='Скачай копию на телефон и прикрепи её в нужном приложении.';
+    try{
+      if(!navigator.share||!navigator.canShare){toast(fallback);return}
+      // Chromium разрешает отправлять .txt. Внутри остаётся тот же JSON для восстановления.
+      const file=new File([exportJSON()],exportName('txt'),{type:'text/plain'});
+      const data={files:[file]};
+      if(!navigator.canShare(data)){toast(fallback);return}
+      await navigator.share({...data,title:'Резервная копия тренировок'});
+      markExported();render();
+    }catch(error){if(error?.name!=='AbortError')toast(fallback)}
+  },
   pickfile(){$('#io-file')?.click()},
   doimport(){importData($('#io-in').value)},
   reset(){if(S.confirm!=='reset')return armConfirm('reset');
@@ -1710,7 +1741,6 @@ document.addEventListener('change',e=>{const t=e.target,ff=t.dataset?.f;
   if(t.id==='ph-file'){const file=t.files?.[0];t.value='';if(file)addPhoto(file)}});
 document.addEventListener('change',e=>{if(e.target.dataset?.f==='progex'){S.progEx=e.target.value;render()}
   if(e.target.id==='io-file'){const file=e.target.files?.[0];if(!file)return;const rd=new FileReader();rd.onload=()=>importData(String(rd.result||''));rd.onerror=()=>toast('Не удалось прочитать файл');rd.readAsText(file);e.target.value=''}});
-function canShareFile(){try{return!!(navigator.canShare&&navigator.canShare({files:[new File(['{}'],'t.json',{type:'application/json'})]}))}catch{return false}}
 document.addEventListener('submit',e=>{e.preventDefault();const f=e.target;
   if(f.id==='pf')saveProfileForm(f);
   if(f.id==='cx')addCustom();
