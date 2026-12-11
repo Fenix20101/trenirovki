@@ -829,7 +829,7 @@ function suggest(exId,lo,hi,skipId){
   const u=ex?.u||'повт.';
   if(minR>=hi){
     if(ex?.u==='сек')return{kind:'up',w:topW,text:`Держишь ${hi} сек во всех подходах — добавь 10–15 сек или блин на спину`};
-    if(ex?.bw&&!topW)return{kind:'up',w:0,text:`Все подходы на ${hi}+ — пора добавить отягощение 2,5–5 кг`};
+    if(ex?.bw&&!topW)return{kind:'up',w:0,text:`Все подходы на ${hi}+ повторов. Если техника стабильна, можно постепенно усложнить упражнение.`};
     const nw=round25(topW+inc(ex));return{kind:'up',w:nw,text:`↑ ${fmt(nw)} кг × ${lo}: прошлый раз все подходы на верх диапазона`};
   }
   if(maxR<lo&&topW>0){const nw=Math.max(0,round25(topW*0.92));return{kind:'down',w:nw,text:`↓ ${fmt(nw)} кг: в прошлый раз не добрал до ${lo} ${u}`}}
@@ -900,9 +900,21 @@ function buildTips(){
     for(const k in byG)if(byG[k].length>=3)add('remove',`Три изоляции на ${GROUPS[k].toLowerCase()}`,`«${byG[k].join('», «')}» в одной тренировке. Оставь два — третье почти не даёт прироста, только усталость.`);}
   const ups=[],downs=[],plats=[];
   for(const id of usedExIds(42)){const ex=exById(id);if(!ex)continue;const[lo,hi]=repRange(id);const s=suggest(id,lo,hi);
-    if(s?.kind==='up')ups.push(`• ${ex.n}: ${s.text.replace(/^↑ /,'')}`);if(s?.kind==='down')downs.push(`• ${ex.n}: ${s.text.replace(/^↓ /,'')}`);
-    const h=exHistory(id);if(h.length>=5){const l3=Math.max(...h.slice(-3).map(x=>x.v)),bef=Math.max(...h.slice(0,-3).map(x=>x.v));if(l3<=bef)plats.push(ex.n)}}
-  if(ups.length)add('progress','Пора прибавить вес',ups.join('\n'));
+    if(s?.kind==='up'){ups.push(`• ${ex.n}: ${s.text.replace(/^↑ /,'')}`);continue}
+    if(s?.kind==='down'){downs.push(`• ${ex.n}: ${s.text.replace(/^↓ /,'')}`);continue}
+    let history=exHistory(id);
+    if(ex.bw){
+      // Повторы без отягощения и расчётный максимум в кг нельзя сравнивать.
+      const weighted=history.at(-1)?.sets.some(set=>num(set.w)>0);
+      const lastDifferent=history.findLastIndex(session=>session.sets.some(set=>(num(set.w)>0)!==weighted));
+      history=history.slice(lastDifferent+1);
+    }
+    if(history.length<5)continue;
+    const recentBest=Math.max(...history.slice(-3).map(session=>session.v));
+    const earlierBest=Math.max(...history.slice(0,-3).map(session=>session.v));
+    if(recentBest<=earlierBest)plats.push(ex.n);
+  }
+  if(ups.length)add('progress','Можно усложнить упражнение',ups.join('\n'));
   if(downs.length)add('progress','Вес великоват — сбавь',downs.join('\n')+'\nЛучше чистые повторы в диапазоне, чем недоделанные подходы.');
   if(plats.length)add('progress','Застой',`Нет роста за 3 последние тренировки: ${plats.join(', ')}. Варианты: смени диапазон повторений (5×5 вместо 3×10), замени упражнение на похожее на 4–6 недель или сделай разгрузочную неделю.`);
   let streak=0;{const byWeek={};for(const w of W)byWeek[weekKey(w.date)]=(byWeek[weekKey(w.date)]||0)+1;const d=parseD(weekKey(today()));d.setDate(d.getDate()-7);
